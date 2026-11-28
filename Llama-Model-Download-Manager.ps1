@@ -1,5 +1,5 @@
-# Llama Model Download Manager
-# Version: 1.0
+﻿# Llama Model Download Manager
+# Version: 1.1
 # Author: Frank Wu
 # Copyright (c) 2026 Frank Wu
 # Licensed under the GNU General Public License v3.0
@@ -102,11 +102,34 @@ function Select-Sidecars($types, $descriptions) {
         return (Select-SidecarsText $types $descriptions)
     }
 }
+function Get-DisplayStatus($entry) {
+    if (-not $entry) { return '' }
+    switch ($entry.status.value) {
+        'downloading' { return 'Downloading' }
+        'incomplete' { return 'Incomplete' }
+        'downloaded' { return 'Downloaded' }
+        'loaded' { return 'Downloaded' }
+        'sleeping' { return 'Downloaded' }
+        'unloaded' { if ($entry.source -eq 'cache' -and $entry.can_remove -eq $true) { return 'Downloaded' } }
+    }
+    return ''
+}
+function Get-StatusColor($status) {
+    switch ($status) { 'Downloaded' {'Green'} 'Downloading' {'Cyan'} 'Incomplete' {'Yellow'} default {'Gray'} }
+}
+function Get-ApiError($record) {
+    $code = ''; if ($record.Exception.Response) { try { $code = 'HTTP ' + [int]$record.Exception.Response.StatusCode } catch {} }
+    $detail = $record.ErrorDetails.Message
+    if (-not $detail) { $detail = $record.Exception.Message }
+    return "$code $detail".Trim()
+}
 function Get-ModelEntry($id) {
-    @((Invoke-RestMethod "$Router/models" -TimeoutSec 15).data | Where-Object id -eq $id) | Select-Object -First 1
+    $result = Invoke-RestMethod "$Router/models" -TimeoutSec 5
+    if (-not $result.PSObject.Properties['data']) { throw 'Unexpected /models response.' }
+    @($result.data | Where-Object id -eq $id) | Select-Object -First 1
 }
 try {
-    Show-Section 'LLAMA / Model Download Manager v1.0'
+    Show-Section 'LLAMA / Model Download Manager v1.1'
     Write-Host "  Checking Router | $Router" -ForegroundColor DarkGray
     try {
         $routerResponse = Invoke-RestMethod "$Router/models" -TimeoutSec 5
@@ -150,7 +173,7 @@ try {
         $g = @($_.Group); $variants = @($g | Group-Object -Property Folder,Stem)
         $id = "${Repo}:$($_.Name)"; $existing = @($local | Where-Object id -eq $id)
         $size = if ($variants.Count -eq 1 -and @($g | Where-Object {$null -eq $_.Size}).Count -eq 0) { ($g | Measure-Object Size -Sum).Sum } else { $null }
-        [pscustomobject]@{ Quant=$_.Name; Id=$id; Size=$size; Variants=$variants.Count; Files=$g; Status=if($existing.Count){$existing[0].status.value}else{'Not listed'} }
+        [pscustomobject]@{ Quant=$_.Name; Id=$id; Size=$size; Variants=$variants.Count; Files=$g; Status=if($existing.Count){Get-DisplayStatus $existing[0]}else{''} }
     } | Sort-Object Quant)
     if (-not $choices.Count) { throw 'No recognized quantization tags. Inspect the repository files manually.' }
     $defaultIndex = -1
@@ -159,7 +182,10 @@ try {
             if ($choices[$i].Quant -eq $requestedQuant -and $choices[$i].Variants -eq 1) { $defaultIndex = $i; break }
         }
     }
-    Show-Section "01 | MODEL - $Repo"
+    Show-Section '01 | MODEL SELECTION'
+    Write-Host "  Repository  : $Repo"
+    if ($hf.sha) { Write-Host "  HF Revision : $($hf.sha.Substring(0,[Math]::Min(8,$hf.sha.Length)))" }
+    if ($hf.lastModified) { Write-Host ('  HF Updated  : {0:yyyy-MM-dd HH:mm} UTC' -f ([DateTimeOffset]::Parse([string]$hf.lastModified).UtcDateTime)) }
     if ($defaultIndex -ge 0) {
         Write-Host "  Requested quantization: $($choices[$defaultIndex].Quant) [Default]" -ForegroundColor Cyan
     } elseif ($requestedQuant) {
@@ -167,7 +193,12 @@ try {
     }
     Write-Host ('  {0,-4} {1,-20} {2,-14} {3}' -f 'ID','QUANT','SIZE','ROUTER STATUS') -ForegroundColor DarkGray
     Write-Host '  Disk size only; runtime compatibility not verified.' -ForegroundColor DarkGray
-    for($i=0;$i -lt $choices.Count;$i++){ $c=$choices[$i]; $color = if($c.Status -in @('incomplete','downloading')){'Yellow'}elseif($c.Status -in @('loaded','unloaded','ready','downloaded')){'Green'}else{'Gray'}; Write-Host ('  {0,-4} {1,-20} {2,-14} {3}' -f ($i+1),$c.Quant,(Format-Size $c.Size),($c.Status + $(if ($i -eq $defaultIndex) { '  [Default]' }))) -ForegroundColor $color }
+    for($i=0;$i -lt $choices.Count;$i++) {
+        $c=$choices[$i]; $label=$c.Status
+        if ($i -eq $defaultIndex) { $label += ' [Default]' }
+        Write-Host ('  {0,-4} {1,-20} {2,-14} ' -f ($i+1),$c.Quant,(Format-Size $c.Size)) -NoNewline
+        Write-Host $label -ForegroundColor (Get-StatusColor $c.Status)
+    }
     $prompt = if ($defaultIndex -ge 0) { 'Select quantization [{0}] (Enter for default, q to cancel)' -f ($defaultIndex+1) } else { 'Select quantization (q to cancel)' }
     $chosen = $choices[(Select-Index $prompt $choices.Count $defaultIndex)]
     if ($chosen.Variants -gt 1) { throw 'Multiple file variants share this tag. Router selection is ambiguous; use the repository instructions instead.' }
@@ -182,10 +213,18 @@ try {
     $types = @()
     foreach($f in $sideFiles){ if($f.rfilename -match $sidePattern){ $types += $Matches[1].ToLowerInvariant() } }
     $types = @($types | Sort-Object -Unique)
+    $sideEntry = @($local | Where-Object id -eq $chosen.Id) | Select-Object -First 1
     Write-Host '  Select types; files below are alternatives.' -ForegroundColor DarkGray
     foreach($t in $types){
         $hint = if($t -eq 'mmproj'){'VISION'}else{'ACCELERATION'}
-        Write-Host ("  {0}: {1} [{2}]" -f $t,$descriptions[$t],$hint) -ForegroundColor Cyan
+        $sideStatus = ''
+        if ($sideEntry.incomplete_sidecars -contains $t) { $sideStatus = 'Incomplete' }
+        elseif ($sideEntry.sidecars -contains $t) {
+            if ($sideEntry.status.value -eq 'downloading') { $sideStatus = '' }
+            elseif ((Get-DisplayStatus $sideEntry) -eq 'Downloaded') { $sideStatus = 'Downloaded' }
+        }
+        Write-Host ("  {0}: {1} [{2}]" -f $t,$descriptions[$t],$hint) -ForegroundColor Cyan -NoNewline
+        Write-Host "  $sideStatus" -ForegroundColor (Get-StatusColor $sideStatus)
         $variants = @($sideFiles | Where-Object { $_.rfilename -match $sidePattern -and $Matches[1] -eq $t })
         foreach($f in $variants){ Write-Host ('    {0} ({1})' -f $f.rfilename,(Format-Size $f.size)) -ForegroundColor Gray }
         Write-Host '    Exact file: resolved by Router; see live download below.' -ForegroundColor DarkGray
@@ -204,58 +243,76 @@ try {
     $json = $body | ConvertTo-Json -Depth 5
     Write-Host "Request: $Router/models" -ForegroundColor DarkGray
     Write-Verbose $json
-    if((Read-Host 'Submit download request? [y/N]') -notmatch '^(y|yes)$'){return}
     $before = Get-ModelEntry $chosen.Id
-    if ($before -and $before.status.value -in @('loaded','unloaded','ready','downloaded','sleeping')) {
-        if ((Read-Host 'Model already listed. Submit again to request sidecars? [y/N]') -notmatch '^(y|yes)$') { return }
-    }
-    # Subscribe before POST so early events can be captured.
+    $prompt = if ($before.status.value -eq 'downloading') { 'Monitor existing download? [y/N]' } else { 'Submit download request? [y/N]' }
+    if ((Read-Host $prompt) -notmatch '^(y|yes)$') { return }
     Add-Type -AssemblyName System.Net.Http
     $client = New-Object System.Net.Http.HttpClient
     $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
-    $cancel = New-Object System.Threading.CancellationTokenSource
-    $requestTask = $client.GetAsync("$Router/models/sse", [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cancel.Token)
-    if ($before -and $before.status.value -eq 'downloading') {
-        Write-Host 'Already downloading; monitoring existing request. New sidecar choices were not submitted.' -ForegroundColor Yellow
-    } else {
-        $response = Invoke-RestMethod "$Router/models" -Method Post -ContentType 'application/json' -Body $json
-        if ($response.success -eq $false) { throw 'Router rejected the request.' }
-        Write-Host 'Request accepted.' -ForegroundColor Green
-        $response | ConvertTo-Json -Depth 10 | Write-Verbose
-    }
     Show-Section '04 | DOWNLOAD MONITOR'
     Write-Host 'Monitoring Router. Ctrl+C stops monitoring, not the Router download.' -ForegroundColor Cyan
     $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
-    $seen = @{}; $history = @{}; $lastAdvance = @{}; $lastEvent = $null; $entry = $null; $finished = $false
+    $unmeasured = @{}; $seen = @{}; $history = @{}; $lastAdvance = @{}; $entry = $null
     $nextPoll = Get-Date; $nextDraw = Get-Date; $readTask = $null
-    $state = 'waiting'; $eventState = ''; $sseFailed = $false
+    $state = 'waiting'; $eventState = ''; $sseFailed = $true
     $lastLines = 0; $lastSignature = ''; $lastPollError = ''
+    $requestTask = $null; $nextConnect = Get-Date; $connectStarted = Get-Date
+    $pendingSubmit = $true; $retry = $false; $online = $true; $acceptedAt = $null
+    $requestError = ''; $finished = $false; $quit = $false; $stopped = $false
     while ((Get-Date) -lt $deadline) {
         $now = Get-Date
-        if (-not $reader -and -not $sseFailed -and $requestTask.IsCompleted) {
+        if ($sseFailed -and $now -ge $nextConnect -and -not $requestTask -and $online) {
+            if ($cancel) { $cancel.Cancel() }
+            if ($reader) { $reader.Dispose(); $reader = $null }
+            if ($streamResponse) { $streamResponse.Dispose(); $streamResponse = $null }
+            if ($cancel) { $cancel.Dispose() }
+            $cancel = New-Object System.Threading.CancellationTokenSource
+            $requestTask = $client.GetAsync("$Router/models/sse", [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cancel.Token)
+            $connectStarted = $now
+        }
+        if ($requestTask -and ($requestTask.IsCompleted -or ($now-$connectStarted).TotalSeconds -ge 5)) {
             try {
+                if (-not $requestTask.IsCompleted) { $cancel.Cancel(); throw 'SSE connection timeout' }
                 $streamResponse = $requestTask.GetAwaiter().GetResult()
                 $null = $streamResponse.EnsureSuccessStatusCode()
-                $stream = $streamResponse.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
-                $reader = New-Object System.IO.StreamReader($stream)
+                $reader = New-Object System.IO.StreamReader($streamResponse.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
                 $readTask = $reader.ReadLineAsync()
-            } catch { $sseFailed = $true; Write-Warning 'SSE unavailable; monitoring model status only.' }
+                $sseFailed = $false; $history = @{}; $lastAdvance = @{}
+                foreach ($url in $seen.Keys) { $history[$url] = New-Object System.Collections.ArrayList; $lastAdvance[$url] = $now }
+            } catch { $sseFailed = $true; $nextConnect = $now.AddSeconds(5) }
+            $requestTask = $null
+        }
+        if ($pendingSubmit -and (-not $sseFailed -or ($now-$connectStarted).TotalSeconds -ge 5 -or $nextConnect -gt $now)) {
+            $pendingSubmit = $false; $requestError = ''; $retry = $false; $eventState = ''; $stopped = $false
+            try {
+                $entry = Get-ModelEntry $chosen.Id
+                if ($entry.status.value -eq 'downloading') { $state = 'downloading' }
+                else {
+                    $response = Invoke-RestMethod "$Router/models" -Method Post -ContentType 'application/json' -Body $json -TimeoutSec 30
+                    if ($response.success -eq $false) { throw ($response | ConvertTo-Json -Depth 10 -Compress) }
+                    $state = 'waiting'
+                }
+                $acceptedAt = Get-Date; $nextPoll = Get-Date
+            } catch { $requestError = Get-ApiError $_; $retry = $true; $nextPoll = Get-Date }
         }
         # Consume a bounded batch so continuous events cannot starve status polling.
         for ($j=0; $j -lt 100 -and $readTask -and $readTask.IsCompleted; $j++) {
             try { $line = $readTask.GetAwaiter().GetResult() } catch { $line = $null }
-            if ($null -eq $line) { $readTask = $null; $sseFailed = $true; break }
+            if ($null -eq $line) { $readTask = $null; $sseFailed = $true; $nextConnect = $now.AddSeconds(1); break }
             $readTask = $reader.ReadLineAsync()
             if (-not $line.StartsWith('data:')) { continue }
             try { $evt = $line.Substring(5).Trim() | ConvertFrom-Json } catch { continue }
             if ($evt.model -ne $chosen.Id) { continue }
-            if ($evt.event -in @('download_finished','download_failed')) { $eventState = $evt.event; $nextPoll = Get-Date }
+            if ($evt.event -in @('download_finished','download_failed')) { $eventState = $evt.event; $stopped = $evt.data.stopped -eq $true; $nextPoll = Get-Date }
             if ($evt.event -ne 'download_progress' -or -not $evt.data.progress) { continue }
             foreach ($prop in $evt.data.progress.PSObject.Properties) {
                 $v = $prop.Value
-                if ($null -eq $v.done -or $null -eq $v.total -or $v.total -le 0) { continue }
                 $url = $prop.Name
                 $name = [Uri]::UnescapeDataString(($url -split '\?')[0].Split('/')[-1])
+                if ($null -eq $v.done -or $null -eq $v.total -or $v.total -le 0) {
+                    if (-not $seen.ContainsKey($url)) { $unmeasured[$url] = $name }; continue
+                }
+                $unmeasured.Remove($url)
                 $lastEvent = Get-Date
                 if (-not $seen.ContainsKey($url) -or $v.done -lt $seen[$url].Done -or $v.total -ne $seen[$url].Total) {
                     $history[$url] = New-Object System.Collections.ArrayList
@@ -270,15 +327,46 @@ try {
             }
         }
         if ($now -ge $nextPoll) {
-            try { $entry = Get-ModelEntry $chosen.Id; $lastPollError = ''; if ($entry) { $state = [string]$entry.status.value } }
-            catch { $lastPollError = 'Router status temporarily unavailable' }
-            $nextPoll = $now.AddSeconds([Math]::Max(1,$PollSeconds))
+            try {
+                $entry = Get-ModelEntry $chosen.Id; $online = $true; $lastPollError = ''
+                $state = if ($entry) { [string]$entry.status.value } else { 'not listed' }
+                if ($state -eq 'downloading') { $retry = $false; $requestError = '' }
+                elseif ($acceptedAt -and ($now-$acceptedAt).TotalSeconds -ge 8 -and -not $pendingSubmit -and $eventState -ne 'download_finished') { $retry = $true }
+            } catch { $online = $false; $lastPollError = 'Router unavailable'; $sseFailed = $true; $readTask = $null }
+            $nextPoll = $now.AddSeconds($(if ($online) { [Math]::Max(1,$PollSeconds) } else { 5 }))
         }
-        $terminal = $eventState -ne '' -or ($entry -and ($entry.status.failed -or $state -in @('loaded','unloaded','ready','downloaded','sleeping','error','failed','cancelled')))
+        if ($eventState -eq 'download_failed' -and $state -ne 'downloading') { $retry = $true }
+        $terminal = $eventState -eq 'download_finished'
+        if ($terminal) {
+            $requestError = ''; $retry = $false
+            $refreshUntil = (Get-Date).AddSeconds(5)
+            do {
+                try { $entry = Get-ModelEntry $chosen.Id } catch { break }
+                if ($entry -and $entry.status.value -ne 'downloading') { break }
+                Start-Sleep -Milliseconds 300
+            } while ((Get-Date) -lt $refreshUntil)
+        }
+        if (-not $pendingSubmit -and -not $terminal) {
+            try {
+                if ([Console]::KeyAvailable) {
+                    $key = [Console]::ReadKey($true).Key
+                    if ($key -eq 'Q') { $quit = $true; break }
+                    if ($key -eq 'R' -and $retry -and $online) {
+                        $pendingSubmit = $true; $retry = $false; $requestError = ''; $eventState = ''; $acceptedAt = $null
+                        $unmeasured = @{}; $seen = @{}; $history = @{}; $lastAdvance = @{}; $state = 'waiting'
+                    }
+                }
+            } catch {}
+        }
         $now = Get-Date
         if ($now -ge $nextDraw -or $terminal) {
             $lines = @("  Status: $state $eventState $lastPollError")
             $colors = @('Cyan')
+            if ($terminal) { $lines[0] = '  Status: Completed (Router confirmed)'; $colors[0] = 'Green' }
+            elseif (-not $online) { $lines[0] = '  Status: Router unavailable'; $colors[0] = 'Yellow' }
+            elseif ($requestError) { $lines[0] = '  Status: Request rejected or unconfirmed'; $colors[0] = 'Red' }
+            elseif ($eventState -eq 'download_failed') { $lines[0] = if ($stopped) {'  Status: Download stopped'} else {'  Status: Download failed'}; $colors[0] = 'Yellow' }
+            elseif ($retry) { $lines[0] = '  Status: Completion unverified'; $colors[0] = 'Yellow' }
             $sumDone = 0.0; $sumTotal = 0.0; $sumRate = 0.0; $complete = 0
             $rates = @{}; $intervals = @{}; $idle = @{}; $waiting = @{}; $stale = @{}
             $active = 0; $known = 0
@@ -295,11 +383,11 @@ try {
                     $stale[$url] = $idle[$url] -gt [Math]::Max(10.0,4.0*$interval)
                 } else { $waiting[$url] = $false; $stale[$url] = $false }
                 $r = Get-EventRate $samples
-                if ($null -ne $r -and $r -gt 0 -and -not $stale[$url] -and -not $sseFailed) {
+                if ($null -ne $r -and $r -gt 0 -and -not $stale[$url] -and -not $sseFailed -and $online -and -not $retry) {
                     $rates[$url] = $r; $sumRate += $r; $known++
                 }
             }
-            if ($state -eq 'downloading' -and -not $terminal) {
+            if ($state -eq 'downloading' -and -not $terminal -and $online -and -not $retry) {
                 if ($sseFailed) { $lines[0] = '  Status: SSE disconnected'; $colors[0] = 'Yellow' }
                 elseif ($stale.Values -contains $true) { $lines[0] = '  Status: No recent progress reported'; $colors[0] = 'Yellow' }
                 elseif ($waiting.Values -contains $true) { $lines[0] = '  Status: Waiting for progress'; $colors[0] = 'Yellow' }
@@ -330,19 +418,73 @@ try {
                     $avg = if ($intervals.Count) { '{0:N2}s' -f (($intervals.Values | Measure-Object -Average).Average) } else { '--' }
                     $lines += ('  Last advance (oldest active): {0:N1}s | Avg interval: {1}' -f $age,$avg); $colors += 'DarkGray'
                 }
-                $lines += ('  Files: {0}/{1} complete | *Observed files only' -f $complete,$seen.Count); $colors += 'DarkGray'
-            } else { $lines += '  Waiting for file events (cached files may not emit progress).'; $colors += 'DarkGray' }
-            if ($sseFailed) { $lines += '  SSE disconnected; status polling only.'; $colors += 'Yellow' }
+                $lines += ('  Files: {0}/{1} complete | *Measured files only' -f $complete,$seen.Count); $colors += 'DarkGray'
+            } else { $lines += $(if ($terminal) { '  No additional download progress reported.' } else { '  Waiting for file events (cached files may not emit progress).' }); $colors += 'DarkGray' }
+            if ($unmeasured.Count -and -not $terminal) {
+                $lines += ''; $colors += 'Gray'
+                $lines += '  Additional files (possibly cached):'; $colors += 'DarkGray'
+                foreach ($url in @($unmeasured.Keys | Sort-Object)) {
+                    $lines += ('    ' + $unmeasured[$url]); $colors += 'DarkGray'
+                }
+            }
+            if ($terminal) {
+                $mainStatus = Get-DisplayStatus $entry
+                $observedNames = @(@($seen.Values | ForEach-Object { $_.Name }) + @($unmeasured.Values) | Where-Object { $_ } | Sort-Object -Unique)
+                $measuredNames = @($seen.Values | ForEach-Object { $_.Name })
+                $mainNames = @($unmeasured.Values | Where-Object { $_ -notmatch $sidePattern } | Sort-Object -Unique)
+                if (-not $mainNames.Count -and -not @($measuredNames | Where-Object { $_ -notmatch $sidePattern }).Count) {
+                    $mainNames = @($chosen.Id)
+                }
+                if ($mainNames.Count) {
+                    $lines += ''; $colors += 'Gray'
+                    $lines += '  Main model'; $colors += 'Gray'
+                    foreach ($name in $mainNames) {
+                        $lines += ('    {0}  {1}' -f $name,$mainStatus).TrimEnd(); $colors += (Get-StatusColor $mainStatus)
+                    }
+                }
+                $observedTypes = @(foreach ($name in $observedNames) { if ($name -match $sidePattern) { $Matches[1].ToLowerInvariant() } })
+                $finalTypes = @(@($entry.sidecars) + @($entry.incomplete_sidecars) + $observedTypes | Where-Object { $_ } | Sort-Object -Unique)
+                if ($finalTypes.Count) {
+                    $lines += ''; $colors += 'Gray'
+                    $lines += '  Sidecars'; $colors += 'Gray'
+                    foreach ($t in $finalTypes) {
+                        $sideStatus = ''
+                        if ($entry.incomplete_sidecars -contains $t) { $sideStatus = 'Incomplete' }
+                        elseif (($entry.sidecars -contains $t) -and ($mainStatus -eq 'Downloaded')) { $sideStatus = 'Downloaded' }
+                        $names = @(foreach ($name in $observedNames) { if ($name -match $sidePattern -and $Matches[1] -eq $t) { $name } })
+                        if (-not $names.Count) { $names = @($t) }
+                        foreach ($name in $names) {
+                            $lines += ('    {0}  {1}' -f $name,$sideStatus).TrimEnd(); $colors += (Get-StatusColor $sideStatus)
+                        }
+                    }
+                }
+            }
+            if ($sseFailed -and -not $terminal) { $lines += '  SSE disconnected; last known progress.'; $colors += 'Yellow' }
+            if ($requestError) { $lines += "  POST $Router/models"; $colors += 'Gray'; foreach ($part in ($requestError -split "`r?`n")) { $lines += "  $part"; $colors += 'Yellow' } }
+            if ($requestError -match 'already exists') { $lines += '  Router rejected an existing model. Restart Llama App if needed, then retry.'; $colors += 'Yellow' }
+            if (-not $terminal) {
+                if (-not $online) { $lines += '  Waiting for Router. Restart Llama App if needed. [Q] Quit'; $colors += 'Yellow' }
+                elseif ($retry) { $lines += '  [R] Retry download | [Q] Quit'; $colors += 'Cyan' }
+            }
             $signature = $lines -join '|'
             if ($signature -ne $lastSignature) {
                 # Update in place when the terminal supports cursor movement; otherwise append.
                 try {
-                    $width = [Console]::BufferWidth
+                    $width = [Math]::Min([Console]::BufferWidth,[Console]::WindowWidth)
                     if ($lastLines -gt 0 -and [Console]::CursorTop -ge $lastLines) { [Console]::SetCursorPosition(0,[Console]::CursorTop-$lastLines) }
+                    $wrapped = @(); $wrappedColors = @()
+                    for ($k=0; $k -lt $lines.Count; $k++) {
+                        $text = [string]$lines[$k]; $limit = [Math]::Max(1,$width-1)
+                        do {
+                            $take = [Math]::Min($limit,$text.Length)
+                            $wrapped += $text.Substring(0,$take); $wrappedColors += $colors[$k]
+                            $text = $text.Substring($take)
+                        } while ($text.Length -gt 0)
+                    }
+                    $lines = $wrapped; $colors = $wrappedColors
                     $count = [Math]::Max($lastLines,$lines.Count)
                     for ($k=0;$k -lt $count;$k++) {
                         $text = if ($k -lt $lines.Count) { $lines[$k] } else { '' }
-                        if ($text.Length -ge $width) { $text = $text.Substring(0,$width-1) }
                          $color = if ($k -lt $colors.Count) { $colors[$k] } else { 'Gray' }
                         Write-Host ($text.PadRight($width-1)) -ForegroundColor $color
                     }
@@ -355,15 +497,9 @@ try {
         if ($terminal) { $finished = $true; break }
         Start-Sleep -Milliseconds 100
     }
-    if (-not $finished) { Write-Warning 'Monitoring timeout; download may still be running.' }
-    if ($eventState) { Write-Host "  Final SSE event: $eventState" }
-    Show-Section "05 | RESULT"
-    if ($entry) { Write-Host "  Model: $($entry.id)"; Write-Host "  Status: $($entry.status.value)"; Write-Host "  Sidecar types: $($entry.sidecars -join ' , ')"; $entry | ConvertTo-Json -Depth 15 | Write-Verbose }
-    if ($seen.Count) {
-        Write-Host 'Files observed in Router download progress:' -ForegroundColor Cyan
-        foreach ($v in $seen.Values) { Write-Host ('  {0} | last reported {1} / {2}' -f $v.Name,(Format-Size $v.Done),(Format-Size $v.Total)) }
-    } else { Write-Host 'No actual download filenames observed.' -ForegroundColor Yellow }
-    Write-Host 'Exact filenames are unknown unless reported by Router.' -ForegroundColor DarkGray
+    if (-not $finished -and -not $quit) { Write-Warning 'Monitoring timeout; download may still be running.' }
+    if ($entry) { $entry | ConvertTo-Json -Depth 15 | Write-Verbose }
+    if ($eventState) { Write-Verbose "Final SSE event: $eventState" }
 } catch { Write-Host $_.Exception.Message -ForegroundColor Red } finally {
     if ($cancel) { $cancel.Cancel() }
     if ($client) { $client.Dispose() }
