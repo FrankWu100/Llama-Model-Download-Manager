@@ -6,7 +6,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 #
 [CmdletBinding()]
-param([string]$Repo, [string]$Router = 'http://127.0.0.1:9931', [int]$PollSeconds = 3, [int]$TimeoutMinutes = 180, [switch]$SidecarOnly, [switch]$ListOnly, [switch]$Details)
+param([string]$Repo, [string]$Router = 'http://127.0.0.1:9931', [int]$PollSeconds = 3, [ValidateRange(0,2147483647)][int]$TimeoutMinutes = 0, [switch]$SidecarOnly, [switch]$ListOnly, [switch]$Details)
 $ErrorActionPreference = 'Stop'
 $client = $null; $reader = $null; $streamResponse = $null; $cancel = $null
 function Show-Section($name) {
@@ -117,6 +117,58 @@ function Get-DisplayStatus($entry) {
 function Get-StatusColor($status) {
     switch ($status) { 'Downloaded' {'Green'} 'Downloading' {'Cyan'} 'Incomplete' {'Yellow'} default {'Gray'} }
 }
+# Cache discovery follows llama.cpp b12826. Only use local cache evidence for loopback Routers.
+function Get-LocalSnapshotPath($routerUrl, $repoId, $revision) {
+    try {
+        $uri = [Uri]$routerUrl
+        if (-not $uri.IsAbsoluteUri -or -not $uri.IsLoopback -or $revision -notmatch '^[a-fA-F0-9]{40}$') { return $null }
+        $root = $null
+        foreach ($name in @('LLAMA_CACHE','HF_HUB_CACHE','HUGGINGFACE_HUB_CACHE')) {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if ($value) { $root = $value; break }
+        }
+        if (-not $root) {
+            if ($env:HF_HOME) { $root = Join-Path $env:HF_HOME 'hub' }
+            elseif ($env:XDG_CACHE_HOME) { $root = Join-Path $env:XDG_CACHE_HOME 'huggingface\hub' }
+            elseif ($env:USERPROFILE) { $root = Join-Path $env:USERPROFILE '.cache\huggingface\hub' }
+        }
+        if (-not $root) { return $null }
+        $repoFolder = 'models--' + ($repoId -replace '/', '--')
+        return (Join-Path (Join-Path (Join-Path $root $repoFolder) 'snapshots') $revision)
+    } catch { return $null }
+}
+function Test-CachedGGUFGroup($snapshot, $group) {
+    if (-not $snapshot -or -not $group.Count) { return $false }
+    try {
+        # A split group must include every shard exactly once.
+        $ordered = @($group | Sort-Object File)
+        if ($ordered[0].File -match '-(\d{5})-of-(\d{5})\.gguf$') {
+            $count = [int]$Matches[2]
+            if ($count -lt 1 -or $ordered.Count -ne $count) { return $false }
+            for ($k=1; $k -le $count; $k++) {
+                if ($ordered[$k-1].File -notmatch ('-{0:D5}-of-{1:D5}\.gguf$' -f $k,$count)) { return $false }
+            }
+        } elseif ($ordered.Count -ne 1) { return $false }
+        $base = [IO.Path]::GetFullPath($snapshot).TrimEnd([char[]]@('\','/')) + [IO.Path]::DirectorySeparatorChar
+        foreach ($file in $ordered) {
+            if ($null -eq $file.Size -or [long]$file.Size -lt 4) { return $false }
+            $relative = [string]$file.File
+            if ([IO.Path]::IsPathRooted($relative) -or $relative -match '(^|[/\\])\.\.([/\\]|$)') { return $false }
+            $path = [IO.Path]::GetFullPath((Join-Path $snapshot $relative))
+            if (-not $path.StartsWith($base,[StringComparison]::OrdinalIgnoreCase)) { return $false }
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+            $fs = $null
+            try {
+                # Stream length follows the HF snapshot link to the real file.
+                $fs = [IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+                if ($fs.Length -ne [long]$file.Size) { return $false }
+                $magic = New-Object byte[] 4
+                if ($fs.Read($magic,0,4) -ne 4 -or [Text.Encoding]::ASCII.GetString($magic) -cne 'GGUF') { return $false }
+            } finally { if ($fs) { $fs.Dispose() } }
+        }
+        return $true
+    } catch { return $false }
+}
 function Get-ApiError($record) {
     $code = ''; if ($record.Exception.Response) { try { $code = 'HTTP ' + [int]$record.Exception.Response.StatusCode } catch {} }
     $detail = $record.ErrorDetails.Message
@@ -171,6 +223,7 @@ try {
         $cacheTag = if ($leaf -match '[-.]([A-Z0-9_]+)$') { $Matches[1].ToUpperInvariant() } else { '' }
         $rows += [pscustomobject]@{ Quant=$quant; File=$f.rfilename; Size=$f.size; Stem=$stem; CacheTag=$cacheTag }
     }
+    $snapshot = Get-LocalSnapshotPath $Router $Repo $hf.sha
     $choices = @($rows | Group-Object Stem | ForEach-Object {
         $g = @($_.Group | Sort-Object File)
         $first = $g[0]; $tag = $first.Quant
@@ -182,7 +235,18 @@ try {
         $useRouter = ($tag -ne 'Unknown' -and $matches.Count -eq 1 -and $matches[0] -eq $first.Stem -and -not $preset)
         $existing = @($local | Where-Object id -eq $id)
         $size = if (@($g | Where-Object {$null -eq $_.Size}).Count -eq 0) { ($g | Measure-Object Size -Sum).Sum } else { $null }
-        [pscustomobject]@{ Quant=$tag; Id=$id; CacheId=$cacheId; Size=$size; Files=$g; UseRouter=$useRouter; CacheCollision=($cacheMatches.Count -gt 1); CacheRenamed=($tag -ne $first.CacheTag); Status=if($useRouter -and $existing.Count){Get-DisplayStatus $existing[0]}else{''} }
+        # Preserve authoritative active/incomplete status for an unambiguous Router request.
+        # Never infer file availability merely from a normalized or colliding Cache ID.
+        $status = if ($useRouter -and $existing.Count) { Get-DisplayStatus $existing[0] } else { '' }
+        $statusSource = if ($status) { 'Router' } else { '' }
+        if ($status -notin @('Downloading','Incomplete')) {
+            # For renamed/colliding tags and Exact CLI, require exact local file evidence.
+            if (-not $useRouter -or $tag -ne $first.CacheTag -or $cacheMatches.Count -gt 1 -or -not $status) {
+                if (Test-CachedGGUFGroup $snapshot $g) { $status = 'Downloaded'; $statusSource = 'Cache' }
+                elseif (-not $useRouter -or $tag -ne $first.CacheTag -or $cacheMatches.Count -gt 1) { $status = ''; $statusSource = '' }
+            }
+        }
+        [pscustomobject]@{ Quant=$tag; Id=$id; CacheId=$cacheId; Size=$size; Files=$g; UseRouter=$useRouter; CacheCollision=($cacheMatches.Count -gt 1); CacheRenamed=($tag -ne $first.CacheTag); Status=$status; StatusSource=$statusSource }
     } | Sort-Object Quant, @{Expression={$_.Files[0].File}})
     Show-Section '01 | MODEL SELECTION'
     Write-Host "  Repository  : $Repo"
@@ -194,8 +258,8 @@ try {
     for($i=0;$i -lt $choices.Count;$i++) {
         $c=$choices[$i]
         if ($requestedQuant -and $defaults.Count -eq 1 -and $c.Quant -eq $requestedQuant) { $defaultIndex = $i }
-        $method = if ($c.UseRouter) { 'Router ' } else { 'Exact CLI' }
-        $status = if ($c.UseRouter) { [string]$c.Status } else { '' }
+        $method = if ($c.UseRouter) { 'Router ' } else { 'Exact CLI ' }
+        $status = [string]$c.Status
         $marker = if ($c.CacheCollision) { ' *' } else { '' }
         $filename = $c.Files[0].File
         if ($c.Files.Count -gt 1) { $filename += " (+$($c.Files.Count-1) shards)" }
@@ -207,6 +271,7 @@ try {
         if ($Details) {
             foreach($f in $c.Files) { Write-Host "       $($f.File)" -ForegroundColor Gray }
             Write-Host "       Cache ID (predicted): $($c.CacheId)" -ForegroundColor DarkGray
+            if ($c.StatusSource) { Write-Host "       Status source: $($c.StatusSource)" -ForegroundColor DarkGray }
         }
     }
     if (@($choices | Where-Object CacheCollision).Count) { Write-Host '  * Cache ID collision: exact download does not guarantee separate Router identities.' -ForegroundColor Yellow }
@@ -326,7 +391,7 @@ try {
     $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
     Show-Section '04 | DOWNLOAD MONITOR'
     Write-Host 'Monitoring Router. Ctrl+C stops monitoring, not the Router download.' -ForegroundColor Cyan
-    $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+    $deadline = if ($TimeoutMinutes -gt 0) { (Get-Date).AddMinutes($TimeoutMinutes) } else { $null }
     $unmeasured = @{}; $seen = @{}; $history = @{}; $lastAdvance = @{}; $entry = $null
     $nextPoll = Get-Date; $nextDraw = Get-Date; $readTask = $null
     $state = 'waiting'; $eventState = ''; $sseFailed = $true
@@ -334,7 +399,7 @@ try {
     $requestTask = $null; $nextConnect = Get-Date; $connectStarted = Get-Date
     $pendingSubmit = $true; $retry = $false; $online = $true; $acceptedAt = $null
     $requestError = ''; $finished = $false; $quit = $false; $stopped = $false
-    while ((Get-Date) -lt $deadline) {
+    while ($null -eq $deadline -or (Get-Date) -lt $deadline) {
         $now = Get-Date
         if ($sseFailed -and $now -ge $nextConnect -and -not $requestTask -and $online) {
             if ($cancel) { $cancel.Cancel() }
@@ -572,7 +637,7 @@ try {
         if ($terminal) { $finished = $true; break }
         Start-Sleep -Milliseconds 100
     }
-    if (-not $finished -and -not $quit) { Write-Warning 'Monitoring timeout; download may still be running.' }
+    if ($null -ne $deadline -and -not $finished -and -not $quit) { Write-Warning 'Monitoring timeout; download may still be running.' }
     if ($finished -and $chosen.CacheRenamed) { Write-Host "Predicted cache ID after refresh: $($chosen.CacheId)" -ForegroundColor Yellow }
     if ($entry) { $entry | ConvertTo-Json -Depth 15 | Write-Verbose }
     if ($eventState) { Write-Verbose "Final SSE event: $eventState" }

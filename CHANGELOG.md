@@ -8,7 +8,9 @@
 - Preserve Router POST model tags, existing sidecar type selection, and SSE monitoring/recovery.
 - Warn about predicted cache identity collisions and shortened custom tags; exact CLI does not fix upstream cache identity.
 - Update bilingual documentation; existing screenshots are labeled as v1.1 illustrations.
-- Validation: Windows ARM64 selection output reviewed during development; user approved the v1.1.7 development build for promotion as v1.2. Full exact CLI and post-restart custom-tag flows remain unverified.
+- Consolidate validated v1.2.1 development changes into v1.2: read-only main-model cache verification (revision, exact path, bytes, GGUF magic and all shards), including AD/UD and Exact CLI status recognition.
+- Default monitoring timeout to unlimited (0); positive values remain supported. Keep existing request timeouts, SSE reconnect and manual retry.
+- Validation: Windows ARM64 AtomicChat AD-Q4_K displayed Downloaded and existing main model + DSpark/MMProj completed via Router SSE. User approved consolidation. Full Exact CLI, long-duration monitoring and missed completion recovery remain unverified. See [release notes](RELEASE-NOTES.md).
 
 ## v1.1
 

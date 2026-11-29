@@ -47,7 +47,9 @@ powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Rep
 powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'AtomicChat/Inkling-2-Mini-GGUF' -SidecarOnly
 ```
 
-Add `-Details` to show all shard paths and predicted Cache IDs, or `-Verbose` to inspect Router request JSON before confirmation. See the [User Guide](docs/USER-GUIDE.md) for limitations.
+For local Router addresses, main-model cache status can be verified read-only against the current HF revision, exact filenames, byte lengths, GGUF magic and all split shards. Monitoring is unlimited by default (`-TimeoutMinutes 0`); positive values set an optional limit.
+
+Add `-Details` to show all shard paths, predicted Cache IDs and status sources, or `-Verbose` to inspect Router request JSON before confirmation. See the [User Guide](docs/USER-GUIDE.md) for limitations.
 
 ### Screenshots
 
@@ -128,6 +130,7 @@ Python or other cross-platform implementations may be explored for Windows, Linu
 
 - [User Guide](docs/USER-GUIDE.md) — usage, options, authentication and troubleshooting
 - [Changelog](CHANGELOG.md)
+- [v1.2 Release Notes](RELEASE-NOTES.md)
 
 ### License
 
@@ -180,7 +183,9 @@ powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Rep
 powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'AtomicChat/Inkling-2-Mini-GGUF' -SidecarOnly
 ```
 
-使用 `-Details` 查看所有分割檔與預測 Cache ID，或使用 `-Verbose` 在確認前查看 Router POST JSON。限制詳見[使用指南](docs/USER-GUIDE.zh-TW.md)。
+本機 Router 可透過目前 HF Revision、精確檔名、Bytes、GGUF Header 及全部分割檔唯讀確認主模型 Cache 狀態。監控預設無時間上限（`-TimeoutMinutes 0`），可指定正整數設定上限。
+
+使用 `-Details` 查看所有分割檔、預測 Cache ID 及狀態來源，或使用 `-Verbose` 在確認前查看 Router POST JSON。限制詳見[使用指南](docs/USER-GUIDE.zh-TW.md)。
 
 ### 操作畫面
 
@@ -235,6 +240,7 @@ powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Rep
 
 - [使用指南](docs/USER-GUIDE.zh-TW.md) — 完整操作、自訂參數、認證與疑難排解
 - [版本紀錄](CHANGELOG.md)
+- [v1.2 Release Notes](RELEASE-NOTES.md)
 
 ### 授權
 
