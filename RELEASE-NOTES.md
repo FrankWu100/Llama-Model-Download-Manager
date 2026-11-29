@@ -1,35 +1,52 @@
-# Llama Model Download Manager v1.2
+# Llama Model Download Manager v1.3
 
-## What's new in v1.2
+**Draft Model Support & Enhanced Cache Recognition**
 
-- **Router-first downloads:** preserve AD/UD and other recognized custom quantization labels, group split GGUF files, and use Router SSE monitoring whenever the selected tag uniquely identifies a file group.
-- **Exact-file fallback:** use the native llama CLI for ambiguous/unknown tags and Sidecar Only downloads; no separate model cache.
-- **Improved model selection:** compact single-line filenames, sizes, download methods, colored status, predicted Cache ID collision warnings, `-ListOnly` and `-Details`.
-- **Read-only main-model cache verification:** confirm current HF revision, exact repository-relative filenames, byte lengths, GGUF magic and every split shard. This improves Downloaded status for renamed AD/UD IDs, preset-backed models and Exact CLI files without guessing from collapsed IDs. Local fallback only applies to local Router addresses.
-- **Unlimited monitoring by default:** `-TimeoutMinutes 0` disables the overall monitoring deadline; a positive value retains an optional time limit. Existing SSE reconnection, manual retry and request timeouts are unchanged.
+v1.3 extends the lightweight PowerShell download manager beyond standalone GGUF models.
+
+## What's new
+
+### Draft and auxiliary-only repositories
+
+- Detect artifact-only repositories through HF draft metadata or auxiliary filename conventions, including DFlash2.
+- Show a dedicated selection screen with quantization, exact filenames, sizes and cache status.
+- Use native exact-file downloads without requesting a standalone Router model.
+- Verify downloaded artifacts against the current local HF snapshot.
+
+### Sidecar cache recognition
+
+- Show Downloaded for individual cached sidecar files in both normal sidecar selection and Sidecar Only mode.
+- Reuse read-only exact-path, byte-length and GGUF magic checks; no full checksum or cache modification.
+- Distinguish available files without assuming the Router will select that specific variant.
+
+### Workflow improvements
+
+- Remove empty intermediate sections from draft-only download review.
+- Retain Router First, collision warnings, native exact-file fallback, unlimited monitoring, SSE reconnection and manual retry.
 
 ## Validation
 
-Windows 11 ARM64 / PowerShell 5.1 / Llama App 0.15.0 / llama.cpp b12826. On AtomicChat Inkling-2-Mini, the development build v1.2.1 correctly displayed AD-Q4_K as Downloaded despite Router's Q4_K ID. A request selecting the already cached DSpark and MMProj completed with a Router-confirmed SSE event and the expected filenames, without additional transfer progress. The user approved this build for consolidation into v1.2.
+Tested on ASUS ProArt GR1X / NVIDIA RTX Spark N1X / Windows 11 ARM64 / Windows PowerShell 5.1 / Llama App 0.15.0 / llama.cpp b12826.
+
+- `z-lab/Qwen3.8-27B-DFlash2-GGUF`: actual Q4_K_M download to 100%, local verification, Downloaded status after restart of the script and cached-file reuse.
+- `AtomicChat/Inkling-2-Mini-GGUF`: regression of all 17 main-model entries, AD-Q4_K status, collision warnings, individual DSpark and MMProj cache status in both selection modes.
+- Other auxiliary-only repository layouts, split artifacts, long-duration monitoring and additional platforms have not been comprehensively tested.
 
 ## Known limitations
 
-- Exact-file downloads do not resolve upstream Router Cache ID collisions or guarantee distinct inference identities.
-- Local verification checks file size and GGUF magic, not a full cryptographic hash; older revisions and remote Router caches may not be recognized.
-- Individual sidecar cache-status detection and recovery of a missed SSE completion event are not changed in this release. If the monitor remains open after a missed event, exit with Q/Ctrl+C and check Router status.
-- Full Exact CLI end-to-end testing, split-shard verification across repositories, and long-duration unlimited monitoring remain pending.
-- No automatic re-submission of a failed download is introduced.
+Exact download does not resolve upstream Router cache identity collisions. Local verification is limited to accessible current-revision files and does not calculate full cryptographic checksums. Detection uses available metadata and filename conventions, not a universal proof of runtime compatibility. Downloading a draft or sidecar does not activate it. Missed terminal SSE events may require quitting the monitor and checking Router status. Router connectivity is required at startup even for native exact downloads.
 
-## Usage
+## Feature evolution
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1
-```
+| Version | Focus |
+|---|---|
+| v1.0 | GGUF discovery, selection and SSE monitoring |
+| v1.1 | Recovery, reconnection and improved reporting |
+| v1.2 | Router-first exact selection and main-model cache recognition |
+| v1.3 | Draft-only downloads and individual sidecar cache recognition |
 
-Optional finite monitoring limit:
+## Roadmap
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -TimeoutMinutes 180
-```
+Phase 1 is complete. PowerShell remains the lightweight standalone edition for maintenance and bug fixes. Future Python development is planned for download parity, cache/library management, runtime profiles, benchmarks and cross-platform UI/packaging. Shared HF cache and native llama.cpp integration remain core principles.
 
-[English guide](docs/USER-GUIDE.md) · [繁體中文使用指南](docs/USER-GUIDE.zh-TW.md)
+[English guide](docs/USER-GUIDE.md) · [繁體中文使用指南](docs/USER-GUIDE.zh-TW.md) · [v1.2 release notes](docs/releases/v1.2.md)

@@ -1,5 +1,5 @@
 ﻿# Llama Model Download Manager
-# Version: 1.2
+# Version: 1.3
 # Author: Frank Wu
 # Copyright (c) 2026 Frank Wu
 # Licensed under the GNU General Public License v3.0
@@ -181,7 +181,7 @@ function Get-ModelEntry($id) {
     @($result.data | Where-Object id -eq $id) | Select-Object -First 1
 }
 try {
-    Show-Section 'LLAMA / Model Download Manager v1.2'
+    Show-Section 'LLAMA / Model Download Manager v1.3'
     Write-Host "  Checking Router | $Router" -ForegroundColor DarkGray
     try {
         $routerResponse = Invoke-RestMethod "$Router/models" -TimeoutSec 5
@@ -213,6 +213,22 @@ try {
     $sidePattern = '(?i)(?:^|[/_.-])(mmproj|mtp|dflash|eagle3|dspark)(?=[/_.-]|$)'
     $sideFiles = @($files | Where-Object { $_.rfilename -match $sidePattern })
     $main = @($files | Where-Object { $_.rfilename -notmatch $sidePattern -and $_.rfilename -notmatch '(?i)(imatrix|importance_matrix)' })
+    # Repository-level draft detection: explicit metadata or all GGUF files are auxiliary.
+    # Do not infer draft-only from a single sidecar in a mixed repository.
+    $artifactPattern = '(?i)(?:^|[/_.-])(mmproj|mtp|dflash2?|eagle3|dspark)(?=[/_.-]|$)'
+    $eligible = @($files | Where-Object { $_.rfilename -notmatch '(?i)(imatrix|importance_matrix)' })
+    $architecture = [string]$hf.gguf.architecture
+    $draftMetadata = (@($hf.tags) -contains 'draft-model') -or ($architecture -match '^(?i:dflash2?|dspark|eagle3)$')
+    $allAuxiliary = ($eligible.Count -gt 0 -and @($eligible | Where-Object { $_.rfilename -notmatch $artifactPattern }).Count -eq 0)
+    $artifactOnly = $eligible.Count -gt 0 -and ($draftMetadata -or $allAuxiliary)
+    $artifactLabel = if ($draftMetadata -or @($eligible | Where-Object { $_.rfilename -match '(?i)(?:^|[/_.-])(dflash2?|dspark|eagle3|mtp)(?=[/_.-]|$)' }).Count -gt 0) { 'Draft / Sidecar Only' } else { 'Sidecar Only' }
+    if ($artifactOnly) {
+        # Reuse exact-file grouping and verification; these are artifacts, not main models.
+        $main = $eligible
+        $sideFiles = @()
+        $SidecarOnly = $false
+    }
+
     # Group by exact repository path stem, not by quantization label.
     $quantPattern = '(?i)(?:^|[-_])((?:(?:UD|AD)-)?(?:IQ[1-4]_[A-Z0-9_]+|Q[2-8]_[A-Z0-9_]+|NVFP4|MXFP4|MXFP8|FP8|BF16|F16|F32|TQ[12]_0)(?:-[A-Z0-9_]+)*)$'
     $rows = @()
@@ -232,7 +248,7 @@ try {
         $matches = @($rows | Where-Object { $_.File -match ('(^|[-./])' + [regex]::Escape($tag) + '[.-]') } | Select-Object -ExpandProperty Stem -Unique)
         $cacheMatches = @($rows | Where-Object { $_.CacheTag -eq $first.CacheTag } | Select-Object -ExpandProperty Stem -Unique)
         $preset = @($hf.siblings | Where-Object rfilename -eq 'preset.ini').Count -gt 0
-        $useRouter = ($tag -ne 'Unknown' -and $matches.Count -eq 1 -and $matches[0] -eq $first.Stem -and -not $preset)
+        $useRouter = (-not $artifactOnly -and $tag -ne 'Unknown' -and $matches.Count -eq 1 -and $matches[0] -eq $first.Stem -and -not $preset)
         $existing = @($local | Where-Object id -eq $id)
         $size = if (@($g | Where-Object {$null -eq $_.Size}).Count -eq 0) { ($g | Measure-Object Size -Sum).Sum } else { $null }
         # Preserve authoritative active/incomplete status for an unambiguous Router request.
@@ -246,12 +262,15 @@ try {
                 elseif (-not $useRouter -or $tag -ne $first.CacheTag -or $cacheMatches.Count -gt 1) { $status = ''; $statusSource = '' }
             }
         }
-        [pscustomobject]@{ Quant=$tag; Id=$id; CacheId=$cacheId; Size=$size; Files=$g; UseRouter=$useRouter; CacheCollision=($cacheMatches.Count -gt 1); CacheRenamed=($tag -ne $first.CacheTag); Status=$status; StatusSource=$statusSource }
+        [pscustomobject]@{ Quant=$tag; Id=$id; CacheId=$cacheId; Size=$size; Files=$g; UseRouter=$useRouter; CacheCollision=(-not $artifactOnly -and $cacheMatches.Count -gt 1); CacheRenamed=(-not $artifactOnly -and $tag -ne $first.CacheTag); Status=$status; StatusSource=$statusSource }
     } | Sort-Object Quant, @{Expression={$_.Files[0].File}})
-    Show-Section '01 | MODEL SELECTION'
+    if ($artifactOnly) { Show-Section '01 | DRAFT / SIDECAR SELECTION' } else { Show-Section '01 | MODEL SELECTION' }
     Write-Host "  Repository  : $Repo"
     if ($hf.sha) { Write-Host "  HF Revision : $($hf.sha.Substring(0,[Math]::Min(8,$hf.sha.Length)))" }
-    Write-Host '  [S] Sidecar only (exact native CLI download)' -ForegroundColor Cyan
+    if ($artifactOnly) {
+        Write-Host "  Repository Type : $artifactLabel" -ForegroundColor Cyan
+        Write-Host '  Exact artifact download; not a standalone inference model.' -ForegroundColor DarkGray
+    } else { Write-Host '  [S] Sidecar only (exact native CLI download)' -ForegroundColor Cyan }
     Write-Host ('  {0,-3} {1,-19} {2,-10} {3,-19} {4}' -f 'ID','QUANT','SIZE','METHOD / STATUS','FILENAME') -ForegroundColor DarkGray
     $defaultIndex = -1
     $defaults = @($choices | Where-Object Quant -eq $requestedQuant)
@@ -270,7 +289,7 @@ try {
         Write-Host ($padding + $filename)
         if ($Details) {
             foreach($f in $c.Files) { Write-Host "       $($f.File)" -ForegroundColor Gray }
-            Write-Host "       Cache ID (predicted): $($c.CacheId)" -ForegroundColor DarkGray
+            if (-not $artifactOnly) { Write-Host "       Cache ID (predicted): $($c.CacheId)" -ForegroundColor DarkGray }
             if ($c.StatusSource) { Write-Host "       Status source: $($c.StatusSource)" -ForegroundColor DarkGray }
         }
     }
@@ -280,9 +299,10 @@ try {
     if (-not $SidecarOnly) {
         while ($true) {
             $prompt = if ($defaultIndex -ge 0) { "Select model [$($defaultIndex+1)] / S=sidecar only / Q=cancel" } else { 'Select model / S=sidecar only / Q=cancel' }
+            if ($artifactOnly) { $prompt = if ($defaultIndex -ge 0) { "Select artifact [$($defaultIndex+1)] / Q=cancel" } else { 'Select artifact / Q=cancel' } }
             $pick = (Read-Host $prompt).Trim()
             if ($pick -eq 'q') { return }
-            if ($pick -eq 's') { $SidecarOnly = $true; break }
+            if (-not $artifactOnly -and $pick -eq 's') { $SidecarOnly = $true; break }
             if (-not $pick -and $defaultIndex -ge 0) { $chosen=$choices[$defaultIndex]; break }
             $n=0
             if ([int]::TryParse($pick,[ref]$n) -and $n -ge 1 -and $n -le $choices.Count) { $chosen=$choices[$n-1]; break }
@@ -292,7 +312,6 @@ try {
         Write-Warning "Cache ID collision: $($chosen.CacheId). The selected file can be downloaded, but Router may merge model identities."
     }
     if ($SidecarOnly -or -not $chosen.UseRouter) {
-        Show-Section '02 | EXACT FILE DOWNLOAD'
         $targets = @()
         if (-not $SidecarOnly) {
             # Native downloader resolves all shards from the first shard.
@@ -306,7 +325,14 @@ try {
         }
         # Exact mode does not use Router sidecar defaults. Explicit selection only.
         if ($sideFiles.Count) {
-            for ($i=0;$i -lt $sideFiles.Count;$i++) { Write-Host ('  [{0}] {1} ({2})' -f ($i+1),$sideFiles[$i].rfilename,(Format-Size $sideFiles[$i].size)) }
+            Show-Section '02 | EXACT FILE DOWNLOAD'
+            for ($i=0;$i -lt $sideFiles.Count;$i++) {
+                $f = $sideFiles[$i]
+                Write-Host ('  [{0}] {1} ({2})' -f ($i+1),$f.rfilename,(Format-Size $f.size)) -NoNewline
+                if (Test-CachedGGUFGroup $snapshot @([pscustomobject]@{File=$f.rfilename; Size=$f.size})) {
+                    Write-Host '  Downloaded' -ForegroundColor Green
+                } else { Write-Host '' }
+            }
             while ($true) {
                 $pick=(Read-Host 'Sidecar file numbers (comma-separated), Enter=none, Q=cancel').Trim()
                 if ($pick -eq 'q') { return }
@@ -324,9 +350,9 @@ try {
         if (-not $targets.Count) { Write-Host 'No files selected.'; return }
         if (@($hf.siblings | Where-Object rfilename -eq 'preset.ini').Count) { throw 'Repository contains preset.ini; this runtime can prioritize the preset over -hff. Exact CLI download refused.' }
         $exe=(Get-Command llama.exe -CommandType Application -ErrorAction Stop).Source
-        Show-Section '03 | DOWNLOAD REVIEW'
+        if ($sideFiles.Count) { Show-Section '03 | DOWNLOAD REVIEW' } else { Show-Section '02 | DOWNLOAD REVIEW' }
         Write-Host 'Native llama download; standard Hugging Face cache. Native progress, not Router SSE.'
-        Write-Host 'Router cache IDs may still collapse custom quant tags; exact download does not fix upstream identity.' -ForegroundColor Yellow
+        if ($artifactOnly) { Write-Host 'Draft / sidecar artifact only; not a standalone inference model.' -ForegroundColor Yellow } else { Write-Host 'Router cache IDs may still collapse custom quant tags; exact download does not fix upstream identity.' -ForegroundColor Yellow }
         foreach($file in $targets) { Write-Host "  llama download -hf $Repo -hff `"$file`" --no-mmproj" }
         if ((Read-Host 'Download exact files? [y/N]') -notmatch '^(y|yes)$') { return }
         # Refresh status to avoid racing an existing Router download for this repository.
@@ -336,7 +362,11 @@ try {
             & $exe download -hf $Repo -hff $file --no-mmproj
             if ($LASTEXITCODE -ne 0) { throw "Native download failed ($LASTEXITCODE): $file" }
         }
-        Write-Host 'Native download command(s) completed. Check cache files; Router IDs may require refresh.' -ForegroundColor Green
+        if ($artifactOnly) {
+            $verified = Test-CachedGGUFGroup $snapshot $chosen.Files
+            if ($verified) { Write-Host 'Artifact downloaded (local cache verified).' -ForegroundColor Green }
+            else { Write-Host 'Native download completed; local cache verification unavailable.' -ForegroundColor Yellow }
+        } else { Write-Host 'Native download command(s) completed. Check cache files; Router IDs may require refresh.' -ForegroundColor Green }
         return
     }
     Show-Section "02 | SIDECARS - $($chosen.Quant)"
@@ -363,7 +393,12 @@ try {
         Write-Host ("  {0}: {1} [{2}]" -f $t,$descriptions[$t],$hint) -ForegroundColor Cyan -NoNewline
         Write-Host "  $sideStatus" -ForegroundColor (Get-StatusColor $sideStatus)
         $variants = @($sideFiles | Where-Object { $_.rfilename -match $sidePattern -and $Matches[1] -eq $t })
-        foreach($f in $variants){ Write-Host ('    {0} ({1})' -f $f.rfilename,(Format-Size $f.size)) -ForegroundColor Gray }
+        foreach($f in $variants){
+            Write-Host ('    {0} ({1})' -f $f.rfilename,(Format-Size $f.size)) -ForegroundColor Gray -NoNewline
+            if (Test-CachedGGUFGroup $snapshot @([pscustomobject]@{File=$f.rfilename; Size=$f.size})) {
+                Write-Host '  Downloaded' -ForegroundColor Green
+            } else { Write-Host '' }
+        }
         Write-Host '    Exact file: resolved by Router; see live download below.' -ForegroundColor DarkGray
     }
     if(-not $types.Count){ Write-Host 'No matching sidecar filenames found.' }

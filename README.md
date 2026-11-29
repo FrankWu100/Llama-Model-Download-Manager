@@ -1,6 +1,6 @@
 # Llama Model Download Manager
 
-![Version](https://img.shields.io/badge/version-1.2-brightgreen) ![PowerShell](https://img.shields.io/badge/PowerShell-5.1-5391FE) ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
+![Version](https://img.shields.io/badge/version-1.3-brightgreen) ![PowerShell](https://img.shields.io/badge/PowerShell-5.1-5391FE) ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 [English](#english) · [繁體中文](#繁體中文)
 
@@ -25,35 +25,44 @@ The goal is to complement Llama App, not replace it.
 
 ### Features
 
-- **Model discovery:** Hugging Face repository IDs, URLs and quantization preselection.
-- **Quantization selection:** exact GGUF filenames, AD/UD variants, split files, sizes, colored Router status and repository revision.
-- **Sidecar management:** select mmproj, MTP, DFlash and other recognized types; request additional sidecars for existing models.
-- **Download monitoring:** overall and per-file progress, speed and ETA.
-- **Download recovery:** automatic reconnection, manual retry and monitoring different models in separate terminals.
-- **Lightweight:** no additional PowerShell modules or separate model cache.
+| Area | Capabilities in v1.3 |
+|---|---|
+| Model discovery | Hugging Face IDs and URLs, quantization preselection, AD/UD and custom tags, split GGUF groups |
+| Downloads | Router-first selection, native exact-file fallback, individual sidecars, dedicated draft-only repository workflow |
+| Cache recognition | Read-only checks of current-revision main models, draft artifacts and individual sidecars; colored status and collision warnings |
+| Monitoring & recovery | Router SSE overall/per-file progress, speed, ETA, automatic reconnection, manual retry, unlimited monitoring by default |
+| Lightweight design | No extra PowerShell modules, no separate cache; uses existing Router and native llama CLI |
 
-### New in v1.2 — Router first, exact-file fallback
+### Feature evolution
+
+| Version | Focus | Key additions |
+|---|---|---|
+| v1.0 | Foundation | GGUF discovery, quantization and sidecar selection, SSE progress, speed and ETA |
+| v1.1 | Reliability | Automatic reconnect, manual retry, improved status and completion summaries, HF revision information |
+| v1.2 | Exact downloads & cache | Router-first matching, AD/UD and split GGUF, exact CLI and Sidecar Only, cache collision warnings, main-model cache verification, unlimited monitoring |
+| **v1.3** | **Draft & sidecar management** | **Draft-only repositories (including DFlash2), individual sidecar cache status, verified artifact downloads, streamlined review** |
+
+### Download modes
 
 | Mode | Selection and progress |
 |---|---|
 | Router | Unique filename match for the requested tag; existing SSE monitor |
-| Exact CLI | Ambiguous or unknown tag; explicit filename using native CLI progress |
-| Sidecar only | Select individual sidecar files without requesting main weights |
+| Exact CLI | Ambiguous or unknown main-model tag; explicit filename and native progress |
+| Sidecar Only | Select individual sidecar files without requesting main weights |
+| Draft / Sidecar Only repository | Dedicated artifact list; exact native download without a main-model request |
 
-The menu displays full filenames (first shard plus count for split files), preserves AD/UD quantization labels and colors Router status: cyan downloading, yellow incomplete, green downloaded. A yellow `*` warns of predicted Cache ID collisions. The Router may strip custom prefixes after cache refresh; exact download does not fix that upstream limitation. Exact CLI requires `llama.exe` on PATH, and the script still checks Router availability at startup.
+The menu displays exact filenames, sizes and status. A yellow `*` warns of predicted Cache ID collisions: Router may strip custom prefixes after refresh, and exact download does not resolve that upstream limitation. Exact CLI requires `llama.exe` on PATH; Router connectivity is still required at startup.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'AtomicChat/Inkling-2-Mini-GGUF' -ListOnly
+powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'z-lab/Qwen3.8-27B-DFlash2-GGUF'
 powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'AtomicChat/Inkling-2-Mini-GGUF' -SidecarOnly
 ```
 
-For local Router addresses, main-model cache status can be verified read-only against the current HF revision, exact filenames, byte lengths, GGUF magic and all split shards. Monitoring is unlimited by default (`-TimeoutMinutes 0`); positive values set an optional limit.
-
-Add `-Details` to show all shard paths, predicted Cache IDs and status sources, or `-Verbose` to inspect Router request JSON before confirmation. See the [User Guide](docs/USER-GUIDE.md) for limitations.
+For local Router addresses, cache recognition checks the current HF revision, exact relative filenames, byte lengths, GGUF magic and all main-model/artifact split shards. It does not calculate full checksums or alter files. Use `-ListOnly` to preview models, `-Details` to show paths and status sources, or `-TimeoutMinutes 180` to set a finite monitoring limit. See the [User Guide](docs/USER-GUIDE.md) for limitations.
 
 ### Screenshots
 
-Illustrative CLI examples from v1.1; progress and speeds are simulated, not benchmark results. The v1.2 model selection layout is more compact and includes filenames and download methods.
+Illustrative CLI examples from v1.1; progress and speeds are simulated, not benchmark results. The current v1.3 layout is more compact and includes filenames, methods and per-artifact cache status.
 
 <details open>
 <summary>01 — Model selection</summary>
@@ -116,21 +125,24 @@ Designed for compatible llama.cpp Router APIs, including standalone Routers. Sta
 
 ### Roadmap
 
-**Model Profile Manager (planned)**
+v1.3 completes Phase 1, the PowerShell feature-development milestone. The standalone script remains available for maintenance and bug fixes. Planned work will prioritize a Python implementation that shares the existing Hugging Face cache and native llama.cpp integration.
 
-Downloading sidecars does not necessarily activate them during inference. For example, a model may have mmproj, MTP and DFlash available while its preset selects DFlash for speculative decoding.
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | PowerShell Download Manager | Completed in v1.3 |
+| 2 | Python Download Manager port; missed SSE completion recovery | Next |
+| 3 | Model Library & Cache Manager | Planned |
+| 4 | Runtime Profile Manager (shared weights, sidecar combinations and presets) | Planned |
+| 5 | Benchmark Manager (throughput and draft acceptance) | Planned |
+| 6 | Interactive TUI / GUI and cross-platform packaging | Planned |
 
-A separate utility within this repository is planned to create and switch runtime profiles using shared model weights, customize sidecar combinations (Standard, MTP, DFlash and optional vision), and manage context size and other preset parameters.
-
-**Cross-platform support (under consideration)**
-
-Python or other cross-platform implementations may be explored for Windows, Linux and macOS. The language and supported platforms remain subject to development and validation.
+Downloading a sidecar does not activate it during inference. Runtime profile management, cache deletion and benchmark automation are future features, not part of v1.3.
 
 ### Documentation
 
 - [User Guide](docs/USER-GUIDE.md) — usage, options, authentication and troubleshooting
 - [Changelog](CHANGELOG.md)
-- [v1.2 Release Notes](RELEASE-NOTES.md)
+- [v1.3 Release Notes](RELEASE-NOTES.md)
 
 ### License
 
@@ -161,35 +173,44 @@ Copyright © 2026 Frank Wu. [GNU GPL v3.0](LICENSE). Independent, unofficial uti
 
 ### 主要功能
 
-- **模型探索**：支援 Hugging Face Repository ID、網址及量化版本預選。
-- **量化選擇**：列出完整 GGUF 檔名、AD/UD 變體、分割檔、容量、彩色 Router 狀態及 Repository Revision。
-- **Sidecar 管理**：選擇 mmproj、MTP、DFlash 等 Sidecars，亦可對既有模型追加下載。
-- **下載監控**：整體及個別檔案的下載進度、速度與 ETA。
-- **下載恢復**：自動重新連線、手動 Retry，並可透過不同終端機監控不同模型。
-- **輕量化設計**：不需額外 PowerShell 模組或獨立模型 Cache。
+| 分類 | v1.3 功能 |
+|---|---|
+| 模型探索 | Hugging Face ID／網址、量化預選、AD/UD 與自訂 Tag、分割 GGUF |
+| 下載管理 | Router First、原生精確選檔、個別 Sidecar、獨立 Draft Repository |
+| Cache 辨識 | 唯讀核對目前 Revision 的主模型、Draft 與個別 Sidecar；彩色狀態及 ID 衝突警告 |
+| 下載監控與恢復 | Router SSE 整體／個別進度、速度、ETA、自動重連、手動 Retry、預設無時間上限 |
+| 輕量化 | 不需額外 PowerShell 模組或獨立 Cache，沿用 Router 與原生 llama CLI |
 
-### v1.2 新功能 — Router First 與精確選檔
+### 版本功能演進
+
+| 版本 | 開發重點 | 主要新增功能 |
+|---|---|---|
+| v1.0 | 基礎下載 | GGUF 探索、量化與 Sidecar 選擇、SSE 進度／速度／ETA |
+| v1.1 | 穩定性 | 自動重連、手動 Retry、改善狀態與完成摘要、HF Revision 資訊 |
+| v1.2 | 精確下載與 Cache | Router First、AD/UD、分割 GGUF、Exact CLI、Sidecar Only、ID 衝突警告、主模型 Cache 驗證、無限監控 |
+| **v1.3** | **Draft 與 Sidecar 管理** | **獨立 Draft Repository（含 DFlash2）、個別 Sidecar Cache 狀態、Artifact 下載驗證、精簡確認流程** |
+
+### 下載模式
 
 | 模式 | 選檔與監控 |
 |---|---|
 | Router | Tag 唯一匹配時使用 Router，保留 SSE 監控 |
-| Exact CLI | Tag 有歧義或無法辨識時，指定完整檔名，由原生 CLI 顯示進度 |
+| Exact CLI | 主模型 Tag 有歧義或未知時，指定完整檔名，使用原生進度 |
 | Sidecar Only | 只選擇個別 Sidecar 檔案，不要求主模型 |
+| Draft / Sidecar Only Repository | 專用 Artifact 選單，不要求主模型，直接原生精確下載 |
 
-單行選單保留完整檔名、AD/UD 量化變體及彩色下載狀態（青色 Downloading、黃色 Incomplete、綠色 Downloaded）；分割檔顯示第一個檔案及額外分割數。黃色 `*` 表示預測 Cache ID 衝突。Router 重掃 Cache 時可能移除自訂前綴，精確下載不代表能修復上游 Model ID 問題。Exact CLI 需 PATH 中可執行的 `llama.exe`；啟動時仍需 Router 連線。
+選單顯示完整檔名、容量及狀態；黃色 `*` 代表預測 Cache ID 衝突，精確下載不會修復 Router 重掃時縮短 Tag 的上游限制。Exact CLI 需要 PATH 中的 `llama.exe`；啟動時仍需 Router 連線。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'AtomicChat/Inkling-2-Mini-GGUF' -ListOnly
+powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'z-lab/Qwen3.8-27B-DFlash2-GGUF'
 powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'AtomicChat/Inkling-2-Mini-GGUF' -SidecarOnly
 ```
 
-本機 Router 可透過目前 HF Revision、精確檔名、Bytes、GGUF Header 及全部分割檔唯讀確認主模型 Cache 狀態。監控預設無時間上限（`-TimeoutMinutes 0`），可指定正整數設定上限。
-
-使用 `-Details` 查看所有分割檔、預測 Cache ID 及狀態來源，或使用 `-Verbose` 在確認前查看 Router POST JSON。限制詳見[使用指南](docs/USER-GUIDE.zh-TW.md)。
+本機 Router 的 Cache 辨識會唯讀核對目前 HF Revision、精確相對檔名、Bytes、GGUF Header 及主模型／Artifact 的全部分割檔，不計算完整雜湊、不修改檔案。使用 `-ListOnly` 預覽模型、`-Details` 查看路徑及狀態來源，或以 `-TimeoutMinutes 180` 指定監控上限。限制詳見[使用指南](docs/USER-GUIDE.zh-TW.md)。
 
 ### 操作畫面
 
-請參考上方 [Screenshots](#screenshots)。五張為 v1.1 示範畫面，進度與速度為模擬數據，非效能測試結果。v1.2 選單已改為精簡單行，並顯示檔名與下載方式。
+請參考上方 [Screenshots](#screenshots)。五張為 v1.1 示範畫面，進度與速度為模擬數據，非效能測試結果。v1.3 目前選單為精簡單行，顯示檔名、下載方式及個別 Artifact 狀態。
 
 ### 快速開始
 
@@ -226,21 +247,24 @@ powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Rep
 
 ### 未來開發方向
 
-**Model Profile Manager（TBD）**
+v1.3 完成 Phase 1 PowerShell 功能開發里程碑；獨立腳本保留供後續維護與 Bug Fix。未來以 Python 版本為主要開發方向，維持原生 llama.cpp 整合及共用 Hugging Face Cache。
 
-下載 Sidecar 不代表推論時一定會啟用。例如，同一模型可同時具備 mmproj、MTP 與 DFlash，但 Runtime Preset 可能只選擇 DFlash 作為推論加速方式。
+| 階段 | 開發範圍 | 狀態 |
+|---|---|---|
+| 1 | PowerShell Download Manager | v1.3 完成 |
+| 2 | Python Download Manager 移植與遺失 SSE 完成事件恢復 | 下一階段 |
+| 3 | Model Library & Cache Manager | 規劃 |
+| 4 | Runtime Profile Manager（共用權重、Sidecar 組合及 Preset） | 規劃 |
+| 5 | Benchmark Manager（速度及 Draft Acceptance） | 規劃 |
+| 6 | 互動 TUI／GUI 與跨平台打包 | 規劃 |
 
-未來規劃於同一 Repository 加入另一個獨立工具，使用相同模型權重建立及切換 Runtime Profile，自訂 Sidecar 組合（Standard、MTP、DFlash 與選用視覺輸入），並管理 Context Size 及其他 Preset 參數。
-
-**跨平台支援（TBD）**
-
-未來將評估 Python 或其他跨平台實作方式，以支援 Windows、Linux 與 macOS。實作語言與支援範圍仍取決於後續開發及驗證。
+下載 Sidecar 不等於推論時已啟用。Runtime Profile、Cache 刪除及 Benchmark 自動化皆為未來功能，不屬於 v1.3。
 
 ### 相關文件
 
 - [使用指南](docs/USER-GUIDE.zh-TW.md) — 完整操作、自訂參數、認證與疑難排解
 - [版本紀錄](CHANGELOG.md)
-- [v1.2 Release Notes](RELEASE-NOTES.md)
+- [v1.3 Release Notes](RELEASE-NOTES.md)
 
 ### 授權
 

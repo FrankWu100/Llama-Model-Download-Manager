@@ -1,4 +1,4 @@
-# 使用指南 — v1.2
+# 使用指南 — v1.3
 
 [README](../README.md) · [English](USER-GUIDE.md)
 
@@ -32,7 +32,17 @@ Router First 依 llama.cpp b12826（commit [8e23278c7](https://github.com/ggml-o
 
 Exact CLI 與 Sidecar Only 需要 PATH 中的 `llama.exe`，使用 `llama download -hf REPO -hff FILE --no-mmproj`。Sidecar 以完整檔名明確選擇，進度由原生 CLI 顯示，不使用 Router SSE。同一 Repository 有 Router 下載進行中時會拒絕 Exact CLI；根目錄有 `preset.ini` 時也會拒絕，以免 Runtime 優先處理 Preset。確認前可查看實際指令。
 
-黃色 `*` 表示預測 Cache ID 衝突。Router 重掃 Cache 時可能縮短自訂 Tag，兩個檔案下載成功不代表 Router 一定有兩個獨立 Model ID。載入或移除前應核對檔案。主模型狀態保留精確 Router ID 回報的 Downloading／Incomplete；重命名、衝突或 Exact CLI 項目則可唯讀核對本機目前 HF Revision、完整相對路徑、Bytes、GGUF Header 及全部分割檔。不計算完整 SHA256。本機檢查僅適用本機 Router，依 LLAMA_CACHE、HF_HUB_CACHE、HUGGINGFACE_HUB_CACHE、HF_HOME、XDG_CACHE_HOME 順序及預設使用者 Cache 解析路徑。舊 Revision 或無法讀取的檔案可能仍顯示空白。個別 Sidecar 狀態仍使用 Router 資訊。
+黃色 `*` 表示預測 Cache ID 衝突。Router 重掃 Cache 時可能縮短自訂 Tag，兩個檔案下載成功不代表 Router 一定有兩個獨立 Model ID。載入或移除前應核對檔案。主模型狀態保留精確 Router ID 回報的 Downloading／Incomplete；重命名、衝突或 Exact CLI 項目則可唯讀核對本機目前 HF Revision、完整相對路徑、Bytes、GGUF Header 及全部分割檔。不計算完整 SHA256。本機檢查僅適用本機 Router，依 LLAMA_CACHE、HF_HUB_CACHE、HUGGINGFACE_HUB_CACHE、HF_HOME、XDG_CACHE_HOME 順序及預設使用者 Cache 解析路徑。舊 Revision 或無法讀取的檔案可能仍顯示空白。一般 Sidecar 選單及 Sidecar Only 模式會唯讀核對個別候選檔案的本機 Snapshot；Downloaded 不代表 Router 一定選用該檔案。
+
+## 獨立 Draft / Sidecar Only Repository
+
+只有輔助 Artifact 的 Repository 可透過 HF Draft Metadata（Tag 或 Architecture）或已知檔名慣例（含 DFlash2）進入專用選單，不送出獨立主模型請求。選擇量化／檔案，確認原生指令後下載；本機核對成功顯示 `Artifact downloaded (local cache verified)`，無法核對時會提示。啟動 Router 連線檢查及原生 CLI 限制仍適用。自動分類不保證 Runtime 相容性。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'z-lab/Qwen3.8-27B-DFlash2-GGUF'
+```
+
+加上 `-ListOnly -Details` 可唯讀查看狀態，不下載。下載 Draft 不代表推論時已啟用加速。
 
 ## Sidecar 選擇
 
@@ -62,7 +72,7 @@ Router 下載的監控畫面顯示整體及個別檔案進度、速度與 ETA。
 
 | 狀態 | 說明 |
 |---|---|
-| Downloaded（綠色） | Router 回報可用或本機主模型 Cache 核對成功 |
+| Downloaded（綠色） | Router 回報可用或本機主模型／Artifact／Sidecar Cache 核對成功 |
 | Downloading（青色） | Router 回報正在下載 |
 | Incomplete（黃色） | Router 回報尚未完整下載 |
 | 空白 | 無法確認狀態 |
@@ -110,11 +120,11 @@ Remove-Item Env:HF_TOKEN
 
 ## 技術說明與限制
 
-程式透過 Hugging Face API 取得 Repository 資訊，並使用 Router 的 `GET /models`、`POST /models` 及 `GET /models/sse`。一般下載、儲存與推論由 Router 管理；Exact CLI 使用 -hff 交由原生下載器選檔。程式僅針對主模型狀態唯讀核對指定本機 Snapshot 檔案，不修改 Cache。
+程式透過 Hugging Face API 取得 Repository 資訊，並使用 Router 的 `GET /models`、`POST /models` 及 `GET /models/sse`。一般下載、儲存與推論由 Router 管理；Exact CLI 使用 -hff 交由原生下載器選檔。程式針對主模型、Draft 及 Sidecar 狀態唯讀核對指定本機 Snapshot 檔案，不修改 Cache。
 
 速度與 ETA 依近期 SSE 事件估算。整體進度僅涵蓋具有可量測進度的檔案；已快取檔案可能不回報進度，未收到新事件也不代表下載停止。容量及速度使用十進位 GB 與 MB/s。
 
-模型探索依賴 GGUF 檔名慣例，未知 Tag 仍列出但不自動交給 Router。選檔判斷依 b12826 原始碼，並非 Router 提供的 Dry Run API；其他 Build 可能不同。Exact CLI 完整流程及重啟後自訂 Tag 行為尚未完整端到端驗證。模型檔案大小不等於推論記憶體需求。HF Revision 為 Repository 資訊，本機檢查僅核對該 Snapshot，不涵蓋舊 Revision。下載 Sidecar 不代表推論時已啟用；Runtime Profile 管理尚未實作。
+模型探索依賴 GGUF 檔名慣例，未知 Tag 仍列出但不自動交給 Router。選檔判斷依 b12826 原始碼，並非 Router 提供的 Dry Run API；其他 Build 可能不同。DFlash2 Exact CLI 下載與 Cache 重用已驗證；其他精確下載路徑及重啟後自訂 Tag 行為尚未完整端到端驗證。模型檔案大小不等於推論記憶體需求。HF Revision 為 Repository 資訊，本機檢查僅核對該 Snapshot，不涵蓋舊 Revision。下載 Sidecar 不代表推論時已啟用；Runtime Profile 管理尚未實作。
 
 預設無限監控不改變 Router 下載行為。若遺失 SSE 完成事件，監控可能繼續等待；按 Q／Ctrl+C 離開並核對 Router 狀態。如需時間上限可指定正整數 `-TimeoutMinutes`。
 

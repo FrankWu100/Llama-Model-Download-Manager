@@ -1,4 +1,4 @@
-# User Guide — v1.2
+# User Guide — v1.3
 
 [README](../README.md) · [繁體中文](USER-GUIDE.zh-TW.md)
 
@@ -32,7 +32,17 @@ For example, `AD-Q4_K` sends `{"model":"AtomicChat/Inkling-2-Mini-GGUF:AD-Q4_K",
 
 Exact CLI and Sidecar Only require `llama.exe` on PATH and use `llama download -hf REPO -hff FILE --no-mmproj`. Choose sidecar filenames explicitly. These commands use native progress, not Router SSE; a concurrent Router download for the same repository blocks this mode. Repositories with root `preset.ini` are refused in Exact CLI mode because the runtime may prioritize the preset. Review the printed commands before confirmation.
 
-A yellow `*` indicates predicted Cache ID collisions. Custom tags may be shortened after cache refresh. Do not assume that downloading two files guarantees two distinct Router models, and verify file identity before loading or removing them. Main-model status preserves an exact Router Downloading/Incomplete result. For renamed, ambiguous or Exact CLI entries, the local fallback checks the current HF revision, exact repository-relative path, file byte length, GGUF magic and all split shards. It does not compute a cryptographic hash. Local fallback is limited to local Router addresses and respects LLAMA_CACHE, HF_HUB_CACHE, HUGGINGFACE_HUB_CACHE, HF_HOME and XDG_CACHE_HOME before the default user cache. Older revisions or inaccessible files may remain blank. Individual sidecar status still uses Router information.
+A yellow `*` indicates predicted Cache ID collisions. Custom tags may be shortened after cache refresh. Do not assume that downloading two files guarantees two distinct Router models, and verify file identity before loading or removing them. Main-model status preserves an exact Router Downloading/Incomplete result. For renamed, ambiguous or Exact CLI entries, the local fallback checks the current HF revision, exact repository-relative path, file byte length, GGUF magic and all split shards. It does not compute a cryptographic hash. Local fallback is limited to local Router addresses and respects LLAMA_CACHE, HF_HUB_CACHE, HUGGINGFACE_HUB_CACHE, HF_HOME and XDG_CACHE_HOME before the default user cache. Older revisions or inaccessible files may remain blank. Individual sidecar candidates are now checked against the local snapshot in both normal selection and Sidecar Only mode; a Downloaded label does not guarantee the Router will select that candidate.
+
+## Draft / Sidecar Only repositories
+
+For repositories containing only auxiliary artifacts, the script uses HF draft metadata (tags or architecture) or recognized filenames, including DFlash2, to select a dedicated artifact-only workflow. No standalone model request is sent. Select the quantization/file, review the native command and confirm. A successful local check reports `Artifact downloaded (local cache verified)`; otherwise verification may be unavailable. The startup Router check and native CLI restrictions still apply. Detection is heuristic and does not guarantee runtime compatibility.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'z-lab/Qwen3.8-27B-DFlash2-GGUF'
+```
+
+Use `-ListOnly -Details` to inspect local status without downloading. Downloading a draft does not activate speculative decoding.
 
 ## Sidecar selection
 
@@ -62,7 +72,7 @@ For Router downloads, the monitor shows overall and per-file progress, speed and
 
 | Status | Meaning |
 |---|---|
-| Downloaded (green) | Router availability or verified local main-model cache |
+| Downloaded (green) | Router availability or verified local main-model/artifact/sidecar cache |
 | Downloading (cyan) | Active download reported |
 | Incomplete (yellow) | Incomplete download reported |
 | Blank | Availability not confirmed |
@@ -110,11 +120,11 @@ Do not share real tokens or commit them to Git. **Downloads of models requiring 
 
 ## Technical notes and limitations
 
-The script obtains repository metadata through the Hugging Face API and communicates with the Router using `GET /models`, `POST /models` and `GET /models/sse`. The Router manages normal downloads, storage and inference. Exact CLI delegates file selection to the native downloader with -hff. The script checks only specific local snapshot files read-only for main-model status; it does not modify the cache.
+The script obtains repository metadata through the Hugging Face API and communicates with the Router using `GET /models`, `POST /models` and `GET /models/sse`. The Router manages normal downloads, storage and inference. Exact CLI delegates file selection to the native downloader with -hff. The script checks only specific local snapshot files read-only for main-model, draft and sidecar status; it does not modify the cache.
 
 Speed and ETA are estimated from recent SSE progress events. Only files with measurable progress contribute to transfer totals. Cached files may not emit progress; missing events do not necessarily mean a stalled download. Sizes and speeds use decimal GB and MB/s.
 
-Discovery depends on GGUF filename conventions; unknown tags are listed but not automatically sent to the Router. The selection matcher is based on b12826 source, not a server-provided dry-run API. Other builds may differ. Exact CLI fallback and post-restart custom-tag behavior have not been fully end-to-end validated. Model file size is not runtime memory usage. HF revision is repository metadata; local fallback checks that exact snapshot, not older revisions. Downloaded sidecars are not necessarily active during inference; runtime profile management is planned, not implemented.
+Discovery depends on GGUF filename conventions; unknown tags are listed but not automatically sent to the Router. The selection matcher is based on b12826 source, not a server-provided dry-run API. Other builds may differ. DFlash2 Exact CLI download and cache reuse were validated; other exact fallback paths and post-restart custom-tag behavior have not been fully end-to-end validated. Model file size is not runtime memory usage. HF revision is repository metadata; local fallback checks that exact snapshot, not older revisions. Downloaded sidecars are not necessarily active during inference; runtime profile management is planned, not implemented.
 
 The default unlimited monitor does not change Router download behavior. A missed terminal SSE event may leave the monitor waiting; exit with Q/Ctrl+C and verify Router status. Set a positive `-TimeoutMinutes` if a finite monitoring limit is preferred.
 
