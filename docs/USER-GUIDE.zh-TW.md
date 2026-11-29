@@ -1,4 +1,4 @@
-# 使用指南 — v1.1.7
+# 使用指南 — v1.2
 
 [README](../README.md) · [English](USER-GUIDE.md)
 

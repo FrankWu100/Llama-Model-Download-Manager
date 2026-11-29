@@ -1,5 +1,5 @@
 ﻿# Llama Model Download Manager
-# Version: 1.1.7
+# Version: 1.2
 # Author: Frank Wu
 # Copyright (c) 2026 Frank Wu
 # Licensed under the GNU General Public License v3.0
@@ -129,7 +129,7 @@ function Get-ModelEntry($id) {
     @($result.data | Where-Object id -eq $id) | Select-Object -First 1
 }
 try {
-    Show-Section 'LLAMA / Model Download Manager v1.1.7'
+    Show-Section 'LLAMA / Model Download Manager v1.2'
     Write-Host "  Checking Router | $Router" -ForegroundColor DarkGray
     try {
         $routerResponse = Invoke-RestMethod "$Router/models" -TimeoutSec 5

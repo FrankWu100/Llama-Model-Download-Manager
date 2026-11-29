@@ -1,4 +1,4 @@
-# User Guide — v1.1.7
+# User Guide — v1.2
 
 [README](../README.md) · [繁體中文](USER-GUIDE.zh-TW.md)
 

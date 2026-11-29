@@ -1,6 +1,6 @@
 # Llama Model Download Manager
 
-![Version](https://img.shields.io/badge/version-1.1.7-brightgreen) ![PowerShell](https://img.shields.io/badge/PowerShell-5.1-5391FE) ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
+![Version](https://img.shields.io/badge/version-1.2-brightgreen) ![PowerShell](https://img.shields.io/badge/PowerShell-5.1-5391FE) ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 [English](#english) · [繁體中文](#繁體中文)
 
@@ -32,7 +32,7 @@ The goal is to complement Llama App, not replace it.
 - **Download recovery:** automatic reconnection, manual retry and monitoring different models in separate terminals.
 - **Lightweight:** no additional PowerShell modules or separate model cache.
 
-### New in v1.1.7 — Router first, exact-file fallback
+### New in v1.2 — Router first, exact-file fallback
 
 | Mode | Selection and progress |
 |---|---|
@@ -51,7 +51,7 @@ Add `-Details` to show all shard paths and predicted Cache IDs, or `-Verbose` to
 
 ### Screenshots
 
-Illustrative CLI examples from v1.1; progress and speeds are simulated, not benchmark results. The v1.1.7 model selection layout is more compact and includes filenames and download methods.
+Illustrative CLI examples from v1.1; progress and speeds are simulated, not benchmark results. The v1.2 model selection layout is more compact and includes filenames and download methods.
 
 <details open>
 <summary>01 — Model selection</summary>
@@ -165,7 +165,7 @@ Copyright © 2026 Frank Wu. [GNU GPL v3.0](LICENSE). Independent, unofficial uti
 - **下載恢復**：自動重新連線、手動 Retry，並可透過不同終端機監控不同模型。
 - **輕量化設計**：不需額外 PowerShell 模組或獨立模型 Cache。
 
-### v1.1.7 新功能 — Router First 與精確選檔
+### v1.2 新功能 — Router First 與精確選檔
 
 | 模式 | 選檔與監控 |
 |---|---|
@@ -184,7 +184,7 @@ powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Rep
 
 ### 操作畫面
 
-請參考上方 [Screenshots](#screenshots)。五張為 v1.1 示範畫面，進度與速度為模擬數據，非效能測試結果。v1.1.7 選單已改為精簡單行，並顯示檔名與下載方式。
+請參考上方 [Screenshots](#screenshots)。五張為 v1.1 示範畫面，進度與速度為模擬數據，非效能測試結果。v1.2 選單已改為精簡單行，並顯示檔名與下載方式。
 
 ### 快速開始
 
