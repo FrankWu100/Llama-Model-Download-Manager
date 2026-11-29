@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.1.7 — 2026-11-29
+
+- Restore colored Router status in the compact single-line model list: cyan Downloading, yellow Incomplete, green Downloaded; yellow cache collision marker.
+- Consolidate v1.1.4–v1.1.6: exact filename grouping, AD/UD/custom quantization labels, unknown GGUF selection, split-file summaries, and Router-first routing with native exact-file fallback.
+- Add Sidecar Only selection, `-ListOnly`, and `-Details`.
+- Preserve Router POST model tags, existing sidecar type selection, and SSE monitoring/recovery.
+- Warn about predicted cache identity collisions and shortened custom tags; exact CLI does not fix upstream cache identity.
+- Update bilingual documentation; existing screenshots are labeled as v1.1 illustrations.
+- Validation: Windows ARM64 selection output reviewed during development; user approved v1.1.7 for promotion. Full exact CLI and post-restart custom-tag flows remain unverified.
+
 ## v1.1
 
 - Add automatic Router reconnection and manual download retry.

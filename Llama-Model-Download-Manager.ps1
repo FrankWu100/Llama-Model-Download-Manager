@@ -1,12 +1,12 @@
 ﻿# Llama Model Download Manager
-# Version: 1.1
+# Version: 1.1.7
 # Author: Frank Wu
 # Copyright (c) 2026 Frank Wu
 # Licensed under the GNU General Public License v3.0
 # SPDX-License-Identifier: GPL-3.0-only
 #
 [CmdletBinding()]
-param([string]$Repo, [string]$Router = 'http://127.0.0.1:9931', [int]$PollSeconds = 3, [int]$TimeoutMinutes = 180)
+param([string]$Repo, [string]$Router = 'http://127.0.0.1:9931', [int]$PollSeconds = 3, [int]$TimeoutMinutes = 180, [switch]$SidecarOnly, [switch]$ListOnly, [switch]$Details)
 $ErrorActionPreference = 'Stop'
 $client = $null; $reader = $null; $streamResponse = $null; $cancel = $null
 function Show-Section($name) {
@@ -129,7 +129,7 @@ function Get-ModelEntry($id) {
     @($result.data | Where-Object id -eq $id) | Select-Object -First 1
 }
 try {
-    Show-Section 'LLAMA / Model Download Manager v1.1'
+    Show-Section 'LLAMA / Model Download Manager v1.1.7'
     Write-Host "  Checking Router | $Router" -ForegroundColor DarkGray
     try {
         $routerResponse = Invoke-RestMethod "$Router/models" -TimeoutSec 5
@@ -161,47 +161,119 @@ try {
     $sidePattern = '(?i)(?:^|[/_.-])(mmproj|mtp|dflash|eagle3|dspark)(?=[/_.-]|$)'
     $sideFiles = @($files | Where-Object { $_.rfilename -match $sidePattern })
     $main = @($files | Where-Object { $_.rfilename -notmatch $sidePattern -and $_.rfilename -notmatch '(?i)(imatrix|importance_matrix)' })
-    $quantPattern = '(?i)(?:^|[-_])((?:UD-)?(?:IQ[1-4]_[A-Z0-9_]+|Q[2-8]_[A-Z0-9_]+|NVFP4|MXFP4|MXFP8|FP8|BF16|F16|F32|TQ[12]_0))$'
+    # Group by exact repository path stem, not by quantization label.
+    $quantPattern = '(?i)(?:^|[-_])((?:(?:UD|AD)-)?(?:IQ[1-4]_[A-Z0-9_]+|Q[2-8]_[A-Z0-9_]+|NVFP4|MXFP4|MXFP8|FP8|BF16|F16|F32|TQ[12]_0)(?:-[A-Z0-9_]+)*)$'
     $rows = @()
     foreach ($f in $main) {
-        $stem = [IO.Path]::GetFileNameWithoutExtension($f.rfilename) -replace '-\d{5}-of-\d{5}$',''
-        $quant = if ($stem -match $quantPattern) { $Matches[1].ToUpperInvariant() } else { $null }
-        if (-not $quant) { Write-Host "Unrecognized main file (not auto-selectable): $($f.rfilename)" -ForegroundColor Yellow; continue }
-        $rows += [pscustomobject]@{ Quant=$quant; File=$f.rfilename; Size=$f.size; Stem=$stem; Folder=([IO.Path]::GetDirectoryName($f.rfilename)) }
+        $stem = $f.rfilename -replace '\.gguf$','' -replace '-\d{5}-of-\d{5}$',''
+        $leaf = ($stem -split '/')[-1]
+        $quant = if ($leaf -match $quantPattern) { $Matches[1].ToUpperInvariant() } else { 'Unknown' }
+        $cacheTag = if ($leaf -match '[-.]([A-Z0-9_]+)$') { $Matches[1].ToUpperInvariant() } else { '' }
+        $rows += [pscustomobject]@{ Quant=$quant; File=$f.rfilename; Size=$f.size; Stem=$stem; CacheTag=$cacheTag }
     }
-    $choices = @($rows | Group-Object Quant | ForEach-Object {
-        $g = @($_.Group); $variants = @($g | Group-Object -Property Folder,Stem)
-        $id = "${Repo}:$($_.Name)"; $existing = @($local | Where-Object id -eq $id)
-        $size = if ($variants.Count -eq 1 -and @($g | Where-Object {$null -eq $_.Size}).Count -eq 0) { ($g | Measure-Object Size -Sum).Sum } else { $null }
-        [pscustomobject]@{ Quant=$_.Name; Id=$id; Size=$size; Variants=$variants.Count; Files=$g; Status=if($existing.Count){Get-DisplayStatus $existing[0]}else{''} }
-    } | Sort-Object Quant)
-    if (-not $choices.Count) { throw 'No recognized quantization tags. Inspect the repository files manually.' }
-    $defaultIndex = -1
-    if ($requestedQuant) {
-        for ($i=0; $i -lt $choices.Count; $i++) {
-            if ($choices[$i].Quant -eq $requestedQuant -and $choices[$i].Variants -eq 1) { $defaultIndex = $i; break }
-        }
-    }
+    $choices = @($rows | Group-Object Stem | ForEach-Object {
+        $g = @($_.Group | Sort-Object File)
+        $first = $g[0]; $tag = $first.Quant
+        $id = "${Repo}:$tag"; $cacheId = "${Repo}:$($first.CacheTag)"
+        # Mirror b12826 native tag matcher; never send ambiguous main-file choices to Router.
+        $matches = @($rows | Where-Object { $_.File -match ('(^|[-./])' + [regex]::Escape($tag) + '[.-]') } | Select-Object -ExpandProperty Stem -Unique)
+        $cacheMatches = @($rows | Where-Object { $_.CacheTag -eq $first.CacheTag } | Select-Object -ExpandProperty Stem -Unique)
+        $preset = @($hf.siblings | Where-Object rfilename -eq 'preset.ini').Count -gt 0
+        $useRouter = ($tag -ne 'Unknown' -and $matches.Count -eq 1 -and $matches[0] -eq $first.Stem -and -not $preset)
+        $existing = @($local | Where-Object id -eq $id)
+        $size = if (@($g | Where-Object {$null -eq $_.Size}).Count -eq 0) { ($g | Measure-Object Size -Sum).Sum } else { $null }
+        [pscustomobject]@{ Quant=$tag; Id=$id; CacheId=$cacheId; Size=$size; Files=$g; UseRouter=$useRouter; CacheCollision=($cacheMatches.Count -gt 1); CacheRenamed=($tag -ne $first.CacheTag); Status=if($useRouter -and $existing.Count){Get-DisplayStatus $existing[0]}else{''} }
+    } | Sort-Object Quant, @{Expression={$_.Files[0].File}})
     Show-Section '01 | MODEL SELECTION'
     Write-Host "  Repository  : $Repo"
     if ($hf.sha) { Write-Host "  HF Revision : $($hf.sha.Substring(0,[Math]::Min(8,$hf.sha.Length)))" }
-    if ($hf.lastModified) { Write-Host ('  HF Updated  : {0:yyyy-MM-dd HH:mm} UTC' -f ([DateTimeOffset]::Parse([string]$hf.lastModified).UtcDateTime)) }
-    if ($defaultIndex -ge 0) {
-        Write-Host "  Requested quantization: $($choices[$defaultIndex].Quant) [Default]" -ForegroundColor Cyan
-    } elseif ($requestedQuant) {
-        Write-Host "  Requested quantization '$requestedQuant' not found or ambiguous. Select manually." -ForegroundColor Yellow
-    }
-    Write-Host ('  {0,-4} {1,-20} {2,-14} {3}' -f 'ID','QUANT','SIZE','ROUTER STATUS') -ForegroundColor DarkGray
-    Write-Host '  Disk size only; runtime compatibility not verified.' -ForegroundColor DarkGray
+    Write-Host '  [S] Sidecar only (exact native CLI download)' -ForegroundColor Cyan
+    Write-Host ('  {0,-3} {1,-19} {2,-10} {3,-19} {4}' -f 'ID','QUANT','SIZE','METHOD / STATUS','FILENAME') -ForegroundColor DarkGray
+    $defaultIndex = -1
+    $defaults = @($choices | Where-Object Quant -eq $requestedQuant)
     for($i=0;$i -lt $choices.Count;$i++) {
-        $c=$choices[$i]; $label=$c.Status
-        if ($i -eq $defaultIndex) { $label += ' [Default]' }
-        Write-Host ('  {0,-4} {1,-20} {2,-14} ' -f ($i+1),$c.Quant,(Format-Size $c.Size)) -NoNewline
-        Write-Host $label -ForegroundColor (Get-StatusColor $c.Status)
+        $c=$choices[$i]
+        if ($requestedQuant -and $defaults.Count -eq 1 -and $c.Quant -eq $requestedQuant) { $defaultIndex = $i }
+        $method = if ($c.UseRouter) { 'Router ' } else { 'Exact CLI' }
+        $status = if ($c.UseRouter) { [string]$c.Status } else { '' }
+        $marker = if ($c.CacheCollision) { ' *' } else { '' }
+        $filename = $c.Files[0].File
+        if ($c.Files.Count -gt 1) { $filename += " (+$($c.Files.Count-1) shards)" }
+        Write-Host ('  {0,-3} {1,-19} {2,-10} {3}' -f ($i+1),$c.Quant,(Format-Size $c.Size),$method) -NoNewline
+        if ($status) { Write-Host $status -ForegroundColor (Get-StatusColor $status) -NoNewline }
+        if ($marker) { Write-Host $marker -ForegroundColor Yellow -NoNewline }
+        $padding = ' ' * [Math]::Max(1,20-$method.Length-$status.Length-$marker.Length)
+        Write-Host ($padding + $filename)
+        if ($Details) {
+            foreach($f in $c.Files) { Write-Host "       $($f.File)" -ForegroundColor Gray }
+            Write-Host "       Cache ID (predicted): $($c.CacheId)" -ForegroundColor DarkGray
+        }
     }
-    $prompt = if ($defaultIndex -ge 0) { 'Select quantization [{0}] (Enter for default, q to cancel)' -f ($defaultIndex+1) } else { 'Select quantization (q to cancel)' }
-    $chosen = $choices[(Select-Index $prompt $choices.Count $defaultIndex)]
-    if ($chosen.Variants -gt 1) { throw 'Multiple file variants share this tag. Router selection is ambiguous; use the repository instructions instead.' }
+    if (@($choices | Where-Object CacheCollision).Count) { Write-Host '  * Cache ID collision: exact download does not guarantee separate Router identities.' -ForegroundColor Yellow }
+    if ($ListOnly) { return }
+    $chosen = $null
+    if (-not $SidecarOnly) {
+        while ($true) {
+            $prompt = if ($defaultIndex -ge 0) { "Select model [$($defaultIndex+1)] / S=sidecar only / Q=cancel" } else { 'Select model / S=sidecar only / Q=cancel' }
+            $pick = (Read-Host $prompt).Trim()
+            if ($pick -eq 'q') { return }
+            if ($pick -eq 's') { $SidecarOnly = $true; break }
+            if (-not $pick -and $defaultIndex -ge 0) { $chosen=$choices[$defaultIndex]; break }
+            $n=0
+            if ([int]::TryParse($pick,[ref]$n) -and $n -ge 1 -and $n -le $choices.Count) { $chosen=$choices[$n-1]; break }
+        }
+    }
+    if (-not $SidecarOnly -and $chosen.CacheCollision) {
+        Write-Warning "Cache ID collision: $($chosen.CacheId). The selected file can be downloaded, but Router may merge model identities."
+    }
+    if ($SidecarOnly -or -not $chosen.UseRouter) {
+        Show-Section '02 | EXACT FILE DOWNLOAD'
+        $targets = @()
+        if (-not $SidecarOnly) {
+            # Native downloader resolves all shards from the first shard.
+            $first = $chosen.Files[0].File
+            if ($first -match '-(\d{5})-of-(\d{5})\.gguf$') {
+                $count = [int]$Matches[2]
+                if ([int]$Matches[1] -ne 1 -or $chosen.Files.Count -ne $count) { throw 'Incomplete split GGUF metadata; refusing download.' }
+                for ($k=1;$k -le $count;$k++) { if ($chosen.Files[$k-1].File -notmatch ('-{0:D5}-of-{1:D5}\.gguf$' -f $k,$count)) { throw 'Missing GGUF shard; refusing download.' } }
+            }
+            $targets += $first
+        }
+        # Exact mode does not use Router sidecar defaults. Explicit selection only.
+        if ($sideFiles.Count) {
+            for ($i=0;$i -lt $sideFiles.Count;$i++) { Write-Host ('  [{0}] {1} ({2})' -f ($i+1),$sideFiles[$i].rfilename,(Format-Size $sideFiles[$i].size)) }
+            while ($true) {
+                $pick=(Read-Host 'Sidecar file numbers (comma-separated), Enter=none, Q=cancel').Trim()
+                if ($pick -eq 'q') { return }
+                if (-not $pick) { break }
+                $selected=@(); $valid=$true
+                foreach($part in ($pick -split ',')) {
+                    $n=0
+                    if (-not [int]::TryParse($part.Trim(),[ref]$n) -or $n -lt 1 -or $n -gt $sideFiles.Count) { $valid=$false; break }
+                    $selected += $sideFiles[$n-1].rfilename
+                }
+                if ($valid) { $targets += $selected; break }
+            }
+        }
+        $targets=@($targets | Select-Object -Unique)
+        if (-not $targets.Count) { Write-Host 'No files selected.'; return }
+        if (@($hf.siblings | Where-Object rfilename -eq 'preset.ini').Count) { throw 'Repository contains preset.ini; this runtime can prioritize the preset over -hff. Exact CLI download refused.' }
+        $exe=(Get-Command llama.exe -CommandType Application -ErrorAction Stop).Source
+        Show-Section '03 | DOWNLOAD REVIEW'
+        Write-Host 'Native llama download; standard Hugging Face cache. Native progress, not Router SSE.'
+        Write-Host 'Router cache IDs may still collapse custom quant tags; exact download does not fix upstream identity.' -ForegroundColor Yellow
+        foreach($file in $targets) { Write-Host "  llama download -hf $Repo -hff `"$file`" --no-mmproj" }
+        if ((Read-Host 'Download exact files? [y/N]') -notmatch '^(y|yes)$') { return }
+        # Refresh status to avoid racing an existing Router download for this repository.
+        $active=@((Invoke-RestMethod "$Router/models" -TimeoutSec 5).data | Where-Object { $_.id -like "$Repo*" -and $_.status.value -eq 'downloading' })
+        if ($active.Count) { throw 'A Router download is active for this repository. Finish it before using exact CLI mode.' }
+        foreach($file in $targets) {
+            & $exe download -hf $Repo -hff $file --no-mmproj
+            if ($LASTEXITCODE -ne 0) { throw "Native download failed ($LASTEXITCODE): $file" }
+        }
+        Write-Host 'Native download command(s) completed. Check cache files; Router IDs may require refresh.' -ForegroundColor Green
+        return
+    }
     Show-Section "02 | SIDECARS - $($chosen.Quant)"
     $descriptions = @{
         mmproj = 'Vision / image input'
@@ -239,6 +311,9 @@ try {
     else { Write-Host ('Selected: ' + ($body.sidecars -join ', ')) -ForegroundColor Cyan }
     Show-Section "03 | DOWNLOAD REVIEW"
     Write-Host "Main model: $($chosen.Id) | $(Format-Size $chosen.Size)"
+    if ($chosen.CacheRenamed) { Write-Warning "After cache refresh, Router may list this model as $($chosen.CacheId)." }
+    if ($chosen.CacheCollision) { Write-Warning 'Cache identity is ambiguous; verify the actual file before loading or removing the model.' }
+    foreach ($f in $chosen.Files) { Write-Host "Expected main file: $($f.File)" }
     Write-Host 'Files and storage are managed exclusively by the Router.'
     $json = $body | ConvertTo-Json -Depth 5
     Write-Host "Request: $Router/models" -ForegroundColor DarkGray
@@ -498,6 +573,7 @@ try {
         Start-Sleep -Milliseconds 100
     }
     if (-not $finished -and -not $quit) { Write-Warning 'Monitoring timeout; download may still be running.' }
+    if ($finished -and $chosen.CacheRenamed) { Write-Host "Predicted cache ID after refresh: $($chosen.CacheId)" -ForegroundColor Yellow }
     if ($entry) { $entry | ConvertTo-Json -Depth 15 | Write-Verbose }
     if ($eventState) { Write-Verbose "Final SSE event: $eventState" }
 } catch { Write-Host $_.Exception.Message -ForegroundColor Red } finally {

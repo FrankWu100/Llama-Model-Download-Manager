@@ -1,4 +1,4 @@
-# User Guide — v1.1
+# User Guide — v1.1.7
 
 [README](../README.md) · [繁體中文](USER-GUIDE.zh-TW.md)
 
@@ -22,7 +22,17 @@ https://huggingface.co/ggml-org/Qwen3.8-27B-GGUF
 ggml-org/Qwen3.8-27B-GGUF:Q4_K_M
 ```
 
-The script lists recognized quantizations, file sizes, Router status, HF revision and update time. A unique matching quantization is preselected; otherwise select manually. Ambiguous file variants sharing a tag are rejected rather than guessed.
+The script groups exact GGUF path stems, preserves recognized AD/UD quantization variants and displays filenames, sizes, download method, colored Router status and short HF revision. Split GGUF files are grouped. A unique matching quantization is preselected; otherwise select manually. Unknown tags remain selectable through Exact CLI.
+
+## Download method selection
+
+Router First mirrors the tag matcher in llama.cpp b12826 (commit [8e23278c7](https://github.com/ggml-org/llama.cpp/blob/8e23278c7/common/download.cpp#L770-L809)). A tag that uniquely matches the chosen GGUF group uses `POST /models`; ambiguous or unknown tags use the native CLI with exact repository-relative filenames.
+
+For example, `AD-Q4_K` sends `{"model":"AtomicChat/Inkling-2-Mini-GGUF:AD-Q4_K","sidecars":[]}` when None is selected. `Q6_K` and `AD-IQ2_XXS` in that repository are ambiguous and use Exact CLI.
+
+Exact CLI and Sidecar Only require `llama.exe` on PATH and use `llama download -hf REPO -hff FILE --no-mmproj`. Choose sidecar filenames explicitly. These commands use native progress, not Router SSE; a concurrent Router download for the same repository blocks this mode. Repositories with root `preset.ini` are refused in Exact CLI mode because the runtime may prioritize the preset. Review the printed commands before confirmation.
+
+A yellow `*` indicates predicted Cache ID collisions. Custom tags may be shortened after cache refresh. Do not assume that downloading two files guarantees two distinct Router models, and verify file identity before loading or removing them. Router status matches the exact requested ID only, so a renamed cache entry or CLI download may have a blank status. No independent cache integrity check is performed.
 
 ## Sidecar selection
 
@@ -48,13 +58,13 @@ Use Up/Down to move, Space to toggle, Enter to confirm and Esc to cancel. A text
 
 Review and confirm the request. If the model is already downloading, the tool monitors it without submitting a duplicate request. Different models can be monitored in separate terminals.
 
-The monitor shows overall and per-file progress, speed and ETA. It reconnects automatically when the Router becomes available again. If manual recovery is needed, press R to retry the original request or Q to quit monitoring. Ctrl+C also exits monitoring without requesting cancellation of the Router download. No automatic Router restart, cache deletion or unconfirmed retry is performed.
+For Router downloads, the monitor shows overall and per-file progress, speed and ETA. It reconnects automatically when the Router becomes available again. If manual recovery is needed, press R to retry the original request or Q to quit monitoring. Ctrl+C also exits monitoring without requesting cancellation of the Router download. No automatic Router restart, cache deletion or unconfirmed retry is performed.
 
 | Status | Meaning |
 |---|---|
-| Downloaded | Router information indicates availability |
-| Downloading | Active download reported |
-| Incomplete | Incomplete download reported |
+| Downloaded (green) | Router information indicates availability |
+| Downloading (cyan) | Active download reported |
+| Incomplete (yellow) | Incomplete download reported |
 | Blank | Availability not confirmed |
 
 Files without measurable progress are shown separately during download. Completion summaries use observed filenames and Router-reported sidecar types when available. Completion is Router-confirmed, not an independent integrity check.
@@ -67,6 +77,9 @@ Files without measurable progress are shown separately during download. Completi
 | `-Router` | `http://127.0.0.1:9931` | Router base URL |
 | `-PollSeconds` | 3 | Normal status polling interval in seconds |
 | `-TimeoutMinutes` | 180 | Monitoring timeout in minutes |
+| `-ListOnly` | Off | List models without downloading |
+| `-Details` | Off | Show all filenames and predicted Cache IDs |
+| `-SidecarOnly` | Off | Select exact sidecar files only |
 | `-Verbose` | Off | Additional request and diagnostic output |
 
 ```powershell
@@ -85,7 +98,7 @@ $env:HF_TOKEN = 'hf_your_token'
 powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1
 ```
 
-The script uses this token only for Hugging Face repository metadata requests. Actual downloads are managed by the Router and may require separate authentication. Setting the token here does not update the environment of an already-running Router or Llama App.
+The script uses this token only for Hugging Face repository metadata requests. Actual downloads are managed by the Router or native CLI and may require separate authentication. The native CLI inherits the process environment. Setting the token here does not update the environment of an already-running Router or Llama App.
 
 Remove the token after use:
 
@@ -97,11 +110,11 @@ Do not share real tokens or commit them to Git. **Downloads of models requiring 
 
 ## Technical notes and limitations
 
-The script obtains repository metadata through the Hugging Face API and communicates with the Router using `GET /models`, `POST /models` and `GET /models/sse`. The Router manages file selection, downloads, storage and inference; the script does not directly scan or modify the cache.
+The script obtains repository metadata through the Hugging Face API and communicates with the Router using `GET /models`, `POST /models` and `GET /models/sse`. The Router manages normal downloads, storage and inference. Exact CLI delegates file selection to the native downloader with -hff. The script does not directly scan or modify the cache.
 
 Speed and ETA are estimated from recent SSE progress events. Only files with measurable progress contribute to transfer totals. Cached files may not emit progress; missing events do not necessarily mean a stalled download. Sizes and speeds use decimal GB and MB/s.
 
-Discovery depends on recognized GGUF filenames. Model file size is not runtime memory usage. HF revision refers to repository metadata, not verified local revision. Downloaded sidecars are not necessarily active during inference; runtime profile management is planned, not implemented.
+Discovery depends on GGUF filename conventions; unknown tags are listed but not automatically sent to the Router. The selection matcher is based on b12826 source, not a server-provided dry-run API. Other builds may differ. Exact CLI fallback and post-restart custom-tag behavior have not been fully end-to-end validated. Model file size is not runtime memory usage. HF revision refers to repository metadata, not verified local revision. Downloaded sidecars are not necessarily active during inference; runtime profile management is planned, not implemented.
 
 ## Troubleshooting
 
@@ -109,7 +122,8 @@ Discovery depends on recognized GGUF filenames. Model file size is not runtime m
 |---|---|
 | Router unavailable | Start Llama App or compatible Router and check the address |
 | HF 401/403 | Check repository permissions and authentication |
-| No recognized quantization | Check repository filenames and model instructions |
+| Unknown quantization | Review the exact filename and use Exact CLI if appropriate |
+| Cache ID collision | Verify file identity before loading or removing; upstream limitation |
 | Speed or ETA shows `--` | Wait for additional SSE events |
 | SSE disconnected | Wait for automatic reconnection |
 | HTTP 400 — already exists | Check model status; restart Llama App if needed, then retry |

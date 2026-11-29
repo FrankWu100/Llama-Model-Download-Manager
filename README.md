@@ -1,6 +1,6 @@
 # Llama Model Download Manager
 
-![Version](https://img.shields.io/badge/version-1.1-brightgreen) ![PowerShell](https://img.shields.io/badge/PowerShell-5.1-5391FE) ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
+![Version](https://img.shields.io/badge/version-1.1.7-brightgreen) ![PowerShell](https://img.shields.io/badge/PowerShell-5.1-5391FE) ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 [English](#english) · [繁體中文](#繁體中文)
 
@@ -8,7 +8,7 @@
 
 ### Overview
 
-A lightweight PowerShell CLI that extends Llama App and compatible llama.cpp Routers with flexible GGUF model discovery, quantization selection, sidecar downloads and download monitoring. It uses the existing Router API and model cache without introducing another inference runtime or directly modifying the cache.
+A lightweight PowerShell CLI that extends Llama App and compatible llama.cpp Routers with flexible GGUF model discovery, quantization selection, sidecar downloads and download monitoring. It uses the existing Router API first and falls back to the native `llama download` command for exact file selection. Both use the existing model cache; the script does not directly modify it.
 
 ### Why this project?
 
@@ -26,15 +26,32 @@ The goal is to complement Llama App, not replace it.
 ### Features
 
 - **Model discovery:** Hugging Face repository IDs, URLs and quantization preselection.
-- **Quantization selection:** recognized variants, model file sizes, download status and repository revision information.
+- **Quantization selection:** exact GGUF filenames, AD/UD variants, split files, sizes, colored Router status and repository revision.
 - **Sidecar management:** select mmproj, MTP, DFlash and other recognized types; request additional sidecars for existing models.
 - **Download monitoring:** overall and per-file progress, speed and ETA.
 - **Download recovery:** automatic reconnection, manual retry and monitoring different models in separate terminals.
 - **Lightweight:** no additional PowerShell modules or separate model cache.
 
+### New in v1.1.7 — Router first, exact-file fallback
+
+| Mode | Selection and progress |
+|---|---|
+| Router | Unique filename match for the requested tag; existing SSE monitor |
+| Exact CLI | Ambiguous or unknown tag; explicit filename using native CLI progress |
+| Sidecar only | Select individual sidecar files without requesting main weights |
+
+The menu displays full filenames (first shard plus count for split files), preserves AD/UD quantization labels and colors Router status: cyan downloading, yellow incomplete, green downloaded. A yellow `*` warns of predicted Cache ID collisions. The Router may strip custom prefixes after cache refresh; exact download does not fix that upstream limitation. Exact CLI requires `llama.exe` on PATH, and the script still checks Router availability at startup.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'AtomicChat/Inkling-2-Mini-GGUF' -ListOnly
+powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'AtomicChat/Inkling-2-Mini-GGUF' -SidecarOnly
+```
+
+Add `-Details` to show all shard paths and predicted Cache IDs, or `-Verbose` to inspect Router request JSON before confirmation. See the [User Guide](docs/USER-GUIDE.md) for limitations.
+
 ### Screenshots
 
-Illustrative first-download CLI examples; progress and speeds are simulated, not benchmark results.
+Illustrative CLI examples from v1.1; progress and speeds are simulated, not benchmark results. The v1.1.7 model selection layout is more compact and includes filenames and download methods.
 
 <details open>
 <summary>01 — Model selection</summary>
@@ -124,7 +141,7 @@ Copyright © 2026 Frank Wu. [GNU GPL v3.0](LICENSE). Independent, unofficial uti
 
 **Llama Model Download Manager** 是輕量化 PowerShell CLI 工具，延伸 Llama App 與相容 llama.cpp Router 的模型管理能力，提供更彈性的 GGUF 模型探索、量化選擇、Sidecar 下載及下載監控。
 
-沿用既有 Router API 與模型 Cache，不引入額外推論 Runtime，也不直接修改 Cache。
+優先使用既有 Router API；需精確指定檔案時使用原生 `llama download`。兩者沿用既有模型 Cache，程式不直接修改 Cache。
 
 ### 為什麼需要這個專案？
 
@@ -142,15 +159,32 @@ Copyright © 2026 Frank Wu. [GNU GPL v3.0](LICENSE). Independent, unofficial uti
 ### 主要功能
 
 - **模型探索**：支援 Hugging Face Repository ID、網址及量化版本預選。
-- **量化選擇**：列出可辨識的量化版本、模型檔案大小、下載狀態及 Repository Revision 資訊。
+- **量化選擇**：列出完整 GGUF 檔名、AD/UD 變體、分割檔、容量、彩色 Router 狀態及 Repository Revision。
 - **Sidecar 管理**：選擇 mmproj、MTP、DFlash 等 Sidecars，亦可對既有模型追加下載。
 - **下載監控**：整體及個別檔案的下載進度、速度與 ETA。
 - **下載恢復**：自動重新連線、手動 Retry，並可透過不同終端機監控不同模型。
 - **輕量化設計**：不需額外 PowerShell 模組或獨立模型 Cache。
 
+### v1.1.7 新功能 — Router First 與精確選檔
+
+| 模式 | 選檔與監控 |
+|---|---|
+| Router | Tag 唯一匹配時使用 Router，保留 SSE 監控 |
+| Exact CLI | Tag 有歧義或無法辨識時，指定完整檔名，由原生 CLI 顯示進度 |
+| Sidecar Only | 只選擇個別 Sidecar 檔案，不要求主模型 |
+
+單行選單保留完整檔名、AD/UD 量化變體及彩色下載狀態（青色 Downloading、黃色 Incomplete、綠色 Downloaded）；分割檔顯示第一個檔案及額外分割數。黃色 `*` 表示預測 Cache ID 衝突。Router 重掃 Cache 時可能移除自訂前綴，精確下載不代表能修復上游 Model ID 問題。Exact CLI 需 PATH 中可執行的 `llama.exe`；啟動時仍需 Router 連線。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'AtomicChat/Inkling-2-Mini-GGUF' -ListOnly
+powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1 -Repo 'AtomicChat/Inkling-2-Mini-GGUF' -SidecarOnly
+```
+
+使用 `-Details` 查看所有分割檔與預測 Cache ID，或使用 `-Verbose` 在確認前查看 Router POST JSON。限制詳見[使用指南](docs/USER-GUIDE.zh-TW.md)。
+
 ### 操作畫面
 
-請參考上方 [Screenshots](#screenshots)。五張示範畫面呈現首次下載的完整流程，進度與速度為模擬數據，非效能測試結果。
+請參考上方 [Screenshots](#screenshots)。五張為 v1.1 示範畫面，進度與速度為模擬數據，非效能測試結果。v1.1.7 選單已改為精簡單行，並顯示檔名與下載方式。
 
 ### 快速開始
 

@@ -1,4 +1,4 @@
-# 使用指南 — v1.1
+# 使用指南 — v1.1.7
 
 [README](../README.md) · [English](USER-GUIDE.md)
 
@@ -22,7 +22,17 @@ https://huggingface.co/ggml-org/Qwen3.8-27B-GGUF
 ggml-org/Qwen3.8-27B-GGUF:Q4_K_M
 ```
 
-程式列出可辨識的量化版本、模型檔案大小、Router 狀態、HF Revision 與更新時間。若指定量化版本唯一符合則自動預選，否則手動選擇。若同一量化標籤對應多組檔案，程式會拒絕有歧義的選擇，而非自行猜測。
+程式以完整 GGUF 路徑的主檔名分組，保留可辨識的 AD/UD 變體，列出檔名、容量、下載方式、彩色 Router 狀態及簡短 HF Revision。分割檔合併顯示。若指定量化版本唯一符合則預選，否則手動選擇；未知 Tag 仍可透過 Exact CLI 選擇。
+
+## 下載方式選擇
+
+Router First 依 llama.cpp b12826（commit [8e23278c7](https://github.com/ggml-org/llama.cpp/blob/8e23278c7/common/download.cpp#L770-L809)）的 Tag 匹配邏輯判斷。Tag 唯一匹配所選 GGUF 組時透過 `POST /models` 下載；有歧義或未知 Tag 則使用原生 CLI 指定 Repository 相對路徑。
+
+例如選擇 AD-Q4_K 及 None 時，送出 `{"model":"AtomicChat/Inkling-2-Mini-GGUF:AD-Q4_K","sidecars":[]}`。該 Repository 的 Q6_K 與 AD-IQ2_XXS 則有歧義，使用 Exact CLI。
+
+Exact CLI 與 Sidecar Only 需要 PATH 中的 `llama.exe`，使用 `llama download -hf REPO -hff FILE --no-mmproj`。Sidecar 以完整檔名明確選擇，進度由原生 CLI 顯示，不使用 Router SSE。同一 Repository 有 Router 下載進行中時會拒絕 Exact CLI；根目錄有 `preset.ini` 時也會拒絕，以免 Runtime 優先處理 Preset。確認前可查看實際指令。
+
+黃色 `*` 表示預測 Cache ID 衝突。Router 重掃 Cache 時可能縮短自訂 Tag，兩個檔案下載成功不代表 Router 一定有兩個獨立 Model ID。載入或移除前應核對檔案。Router 狀態目前依精確請求 ID 查詢，因此重命名後的 Cache ID 或 CLI 下載可能顯示空白；不代表檔案必然不存在。程式不獨立驗證 Cache 完整性。
 
 ## Sidecar 選擇
 
@@ -48,13 +58,13 @@ ggml-org/Qwen3.8-27B-GGUF:Q4_K_M
 
 確認下載請求後開始監控。若模型已在下載中，程式直接監控既有任務，不重複提交。不同模型可使用不同終端機監控。
 
-監控畫面顯示整體及個別檔案進度、速度與 ETA。Router 恢復連線後會自動重新連線。需要手動介入時，按 R 重試原始請求或 Q 結束監控；Ctrl+C 也只結束監控，不要求 Router 取消下載。程式不自行重啟 Router、刪除 Cache 或未經確認重送下載請求。
+Router 下載的監控畫面顯示整體及個別檔案進度、速度與 ETA。Router 恢復連線後會自動重新連線。需要手動介入時，按 R 重試原始請求或 Q 結束監控；Ctrl+C 也只結束監控，不要求 Router 取消下載。程式不自行重啟 Router、刪除 Cache 或未經確認重送下載請求。
 
 | 狀態 | 說明 |
 |---|---|
-| Downloaded | Router 資訊顯示已可用 |
-| Downloading | Router 回報正在下載 |
-| Incomplete | Router 回報尚未完整下載 |
+| Downloaded（綠色） | Router 資訊顯示已可用 |
+| Downloading（青色） | Router 回報正在下載 |
+| Incomplete（黃色） | Router 回報尚未完整下載 |
 | 空白 | 無法確認狀態 |
 
 沒有可量測進度的檔案會在下載期間集中顯示。完成摘要依可取得的 SSE 檔名及 Router 回報的 Sidecar 類型顯示。完成狀態由 Router 確認，不進行獨立完整性驗證。
@@ -67,6 +77,9 @@ ggml-org/Qwen3.8-27B-GGUF:Q4_K_M
 | `-Router` | `http://127.0.0.1:9931` | Router 基礎網址 |
 | `-PollSeconds` | 3 | 正常狀態查詢間隔（秒） |
 | `-TimeoutMinutes` | 180 | 監控逾時（分鐘） |
+| `-ListOnly` | 關閉 | 只列出模型，不下載 |
+| `-Details` | 關閉 | 顯示全部檔名及預測 Cache ID |
+| `-SidecarOnly` | 關閉 | 僅選擇精確 Sidecar 檔案 |
 | `-Verbose` | 關閉 | 額外請求及診斷資訊 |
 
 ```powershell
@@ -85,7 +98,7 @@ $env:HF_TOKEN = 'hf_your_token'
 powershell -ExecutionPolicy Bypass -File .\Llama-Model-Download-Manager.ps1
 ```
 
-此 Token 僅用於 Hugging Face Repository 資訊查詢。實際下載由 Router 負責，可能需要另外設定認證。在此設定 Token 不會更新已啟動的 Router 或 Llama App 環境變數。
+此 Token 僅用於 Hugging Face Repository 資訊查詢。實際下載由 Router 或原生 CLI 負責，可能需要另外設定認證。原生 CLI 繼承程序環境變數。在此設定 Token 不會更新已啟動的 Router 或 Llama App 環境變數。
 
 使用完畢後移除：
 
@@ -97,11 +110,11 @@ Remove-Item Env:HF_TOKEN
 
 ## 技術說明與限制
 
-程式透過 Hugging Face API 取得 Repository 資訊，並使用 Router 的 `GET /models`、`POST /models` 及 `GET /models/sse`。檔案選擇、下載、儲存與推論由 Router 管理，程式不直接掃描或修改 Cache。
+程式透過 Hugging Face API 取得 Repository 資訊，並使用 Router 的 `GET /models`、`POST /models` 及 `GET /models/sse`。一般下載、儲存與推論由 Router 管理；Exact CLI 使用 -hff 交由原生下載器選檔。程式不直接掃描或修改 Cache。
 
 速度與 ETA 依近期 SSE 事件估算。整體進度僅涵蓋具有可量測進度的檔案；已快取檔案可能不回報進度，未收到新事件也不代表下載停止。容量及速度使用十進位 GB 與 MB/s。
 
-模型探索依賴可辨識的 GGUF 檔名。模型檔案大小不等於推論記憶體需求。HF Revision 為 Repository 資訊，不代表已驗證本機版本。下載 Sidecar 不代表推論時已啟用；Runtime Profile 管理尚未實作。
+模型探索依賴 GGUF 檔名慣例，未知 Tag 仍列出但不自動交給 Router。選檔判斷依 b12826 原始碼，並非 Router 提供的 Dry Run API；其他 Build 可能不同。Exact CLI 完整流程及重啟後自訂 Tag 行為尚未完整端到端驗證。模型檔案大小不等於推論記憶體需求。HF Revision 為 Repository 資訊，不代表已驗證本機版本。下載 Sidecar 不代表推論時已啟用；Runtime Profile 管理尚未實作。
 
 ## 疑難排解
 
@@ -109,7 +122,8 @@ Remove-Item Env:HF_TOKEN
 |---|---|
 | Router 無法連線 | 啟動 Llama App 或相容 Router，確認位址 |
 | Hugging Face 401/403 | 確認 Repository 權限及認證 |
-| 無可辨識量化版本 | 檢查 Repository 檔名及模型說明 |
+| 未知量化版本 | 檢查完整檔名，適用時使用 Exact CLI |
+| Cache ID 衝突 | 載入或移除前核對檔案；屬上游限制 |
 | 速度或 ETA 顯示 `--` | 等待更多 SSE 事件 |
 | SSE 中斷 | 等待自動重新連線 |
 | HTTP 400 — already exists | 確認模型狀態，必要時重啟 Llama App 後 Retry |
